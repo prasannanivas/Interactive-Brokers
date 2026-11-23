@@ -200,6 +200,17 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
     return { commonDateRange: sortedDates, mergedData: merged }
   }, [interestRateData, bondSpreadData, ema9Data])
 
+  // Display only: each chart starts at the first date its own lines have a value,
+  // so a series that begins a day or two after another doesn't leave a blank strip
+  // at the left edge. Charts sync by date (syncMethod="value"), not by row index.
+  const firstWith = (keys) => {
+    const i = mergedData.findIndex(r => keys.some(k => r[k] !== null && r[k] !== undefined))
+    return i <= 0 ? mergedData : mergedData.slice(i)
+  }
+  const interestChartData = useMemo(() => firstWith(['baseRate', 'quoteRate']), [mergedData])
+  const bondChartData = useMemo(() => firstWith(['spread10Y', 'spread2Y']), [mergedData])
+  const priceChartData = useMemo(() => firstWith(['price', 'ema9']), [mergedData])
+
   // Current/min/max delta (base - quote) over the selected timeframe, for the
   // Interest Rate and Bond Spread charts. Bond spreads are already base-quote
   // deltas at the source, so the "delta" there is the value itself. Tracks
@@ -701,7 +712,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
           </div>
         ) : (
         <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={mergedData} syncId="comprehensiveAnalysis">
+          <LineChart data={interestChartData} syncId="comprehensiveAnalysis" syncMethod="value">
             <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
             <XAxis 
               dataKey="date" 
@@ -770,7 +781,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
           </div>
         ) : (
         <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={mergedData} syncId="comprehensiveAnalysis">
+          <LineChart data={bondChartData} syncId="comprehensiveAnalysis" syncMethod="value">
             <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
             <XAxis 
               dataKey="date" 
@@ -824,7 +835,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
           </div>
         ) : (
         <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={mergedData} syncId="comprehensiveAnalysis">
+          <LineChart data={priceChartData} syncId="comprehensiveAnalysis" syncMethod="value">
             <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
             <XAxis 
               dataKey="date" 
@@ -935,7 +946,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
               </div>
             ) : (
               <ResponsiveContainer width="100%" height={280}>
-                <LineChart data={mergedData} syncId="comprehensiveAnalysisFS">
+                <LineChart data={interestChartData} syncId="comprehensiveAnalysisFS" syncMethod="value">
                   <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
                   <XAxis dataKey="date" tickFormatter={formatDate} stroke="#43524c" style={{ fontSize: '12px' }} interval={getTickInterval(mergedData.length)} domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']} />
                   <YAxis stroke="#43524c" style={{ fontSize: '12px' }} label={{ value: 'Interest Rate (%)', angle: -90, position: 'insideLeft' }} />
@@ -973,7 +984,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
               </div>
             ) : (
               <ResponsiveContainer width="100%" height={280}>
-                <LineChart data={mergedData} syncId="comprehensiveAnalysisFS">
+                <LineChart data={bondChartData} syncId="comprehensiveAnalysisFS" syncMethod="value">
                   <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
                   <XAxis dataKey="date" tickFormatter={formatDate} stroke="#43524c" style={{ fontSize: '12px' }} interval={getTickInterval(mergedData.length)} domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']} />
                   <YAxis stroke="#43524c" style={{ fontSize: '12px' }} label={{ value: 'Spread (%)', angle: -90, position: 'insideLeft' }} />
@@ -995,7 +1006,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
               <p className="chart-subtitle">{selectedCurrencyPair}</p>
             </div>
             <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={mergedData} syncId="comprehensiveAnalysisFS">
+              <LineChart data={priceChartData} syncId="comprehensiveAnalysisFS" syncMethod="value">
                 <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
                 <XAxis dataKey="date" tickFormatter={formatDate} stroke="#43524c" style={{ fontSize: '12px' }} interval={getTickInterval(mergedData.length)} domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']} />
                 <YAxis stroke="#43524c" style={{ fontSize: '12px' }} domain={['auto', 'auto']} label={{ value: 'Price', angle: -90, position: 'insideLeft' }} />
