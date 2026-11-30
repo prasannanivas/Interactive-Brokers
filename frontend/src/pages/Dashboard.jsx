@@ -16,6 +16,7 @@ import MACrossAlertBanner from '../components/MACrossAlertBanner'
 import PairChip from '../components/PairChip'
 import ThemeToggle from '../components/ThemeToggle'
 import { SectionLoader, LazySection } from '../components/SectionLoader'
+import DXYChart from '../components/DXYChart'
 import { historyFromSnapshots, HISTORY_INDICATOR_KEYS } from '../utils/signalHistory'
 import { fetchCloseSnapshots, tableCounts } from '../utils/signalViews'
 import './Dashboard.css'
@@ -754,6 +755,13 @@ const Dashboard = () => {
             onPairChange={setSelectedCurrencyPair}
             watchlist={watchlist}
           />
+        </ErrorBoundary>
+      </LazySection>
+
+      {/* US Dollar Index (Yahoo Finance) - nothing is requested until it scrolls into view */}
+      <LazySection placeholder={<SectionLoader variant="chart" title="US Dollar Index (DXY)" label="Loading Dollar Index…" height={300} />}>
+        <ErrorBoundary>
+          <DXYChart />
         </ErrorBoundary>
       </LazySection>
 

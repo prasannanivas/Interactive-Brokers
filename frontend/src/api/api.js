@@ -141,6 +141,11 @@ export const backtestingAPI = {
 }
 
 // Bond/Interest Rate API - uses trading service (port 8000)
+// US Dollar Index from Yahoo Finance (signal service) - fetched on view and stored server-side
+export const dxyAPI = {
+  getSeries: (range = '1M', interval = '1d') => tradingApi.get('/api/dxy/series', { params: { range, interval } }),
+}
+
 export const bondAPI = {
   // countries: optional array of country names - only fetch what the chart needs
   getInterestRates: (days = 0, countries = null) =>

@@ -605,6 +605,24 @@ class MassiveMonitorV2:
         
         print(f"✓ Update complete")
 
+    # Largest believable move vs the last completed daily close. Real FX moves this big are
+    # extremely rare; junk prints at the rollover are far larger (7-10% on NOK).
+    MAX_TICK_MOVE = 0.05
+
+    @classmethod
+    def _bad_tick_reason(cls, current_price: float, daily_data) -> Optional[str]:
+        """Return why the live price / newest daily close looks like a bad print, else None."""
+        if daily_data is None or len(daily_data) < 2:
+            return None
+        closes = daily_data['close']
+        ref = float(closes.iloc[-2])  # last completed daily close
+        if not ref or ref <= 0:
+            return None
+        for name, value in (('live price', current_price), ('latest candle close', float(closes.iloc[-1]))):
+            if value and abs(value / ref - 1) > cls.MAX_TICK_MOVE:
+                return f"{name} {value:g} is {(value / ref - 1) * 100:+.1f}% from last daily close {ref:g} (bad tick?)"
+        return None
+
     async def _update_single_symbol(self, symbol: str) -> Optional[dict]:
         """Update a single symbol with new indicator logic"""
         try:
@@ -626,7 +644,17 @@ class MassiveMonitorV2:
             daily_data = await self._fetch_daily_data(symbol)
             hourly_data = await self._fetch_hourly_data(symbol)
             weekly_data = await self._fetch_weekly_data(symbol)
-            
+
+            # Bad-tick guard. At the 5pm New York rollover illiquid pairs (NOK, SEK...) can
+            # print junk for a few minutes (USDNOK 8.72 vs ~9.7 on 2026-11-23 22:03 UTC). The
+            # newest daily bar closes at that junk print, every indicator follows it and the
+            # MA Cross alerter fires a false cross. Skip the update instead: the table keeps
+            # its last good values and the next cycle (minutes later) retries.
+            suspect = self._bad_tick_reason(current_price, daily_data)
+            if suspect:
+                print(f"⚠ {symbol}: skipped update - {suspect}")
+                return None
+
             # Calculate indicators
             daily_indicators = self.indicator_calculator.calculate_all_daily_indicators(daily_data, current_price)
             hourly_indicators = self.indicator_calculator.calculate_all_hourly_indicators(hourly_data, current_price)

@@ -32,6 +32,7 @@ from ma_cross_alerts import format_telegram
 from backtest import fetch_daily_bars, run_backtest
 from on_demand_refresh import ensure_bond_fresh, ensure_interest_rates_fresh, ensure_calendar_fresh
 from bond_series import get_bond_series, ensure_intraday_indexes, ALLOWED as BOND_SERIES_ALLOWED, INTRADAY_REFRESH_MINUTES
+from dxy import get_dxy_series, ensure_dxy_indexes, ALLOWED as DXY_ALLOWED
 from database import Database, get_users_collection, get_login_history_collection, get_api_calls_collection, get_signals_collection, get_watchlist_changes_collection, get_signal_batches_collection, get_indicator_states_collection, get_position_changes_collection, get_daily_signal_snapshots_collection, get_bond_yields_collection, get_interest_rates_collection, get_data_fetch_tracker_collection, get_economic_calendar_collection, get_fx_reports_collection
 from models import UserCreate, UserLogin, UserResponse, Token, Symbol, WatchlistItem, AlgorithmConfig, TelegramConfig, APICallLog, SignalLog, WatchlistChange, DailySignalSnapshot, PasswordResetRequest, PasswordReset, PasswordChange, LoginHistoryResponse
 from auth import get_password_hash, verify_password, create_access_token, get_current_user, get_optional_user, record_login_history
@@ -481,6 +482,7 @@ async def startup_event():
     await Database.connect_db()
     try:
         await ensure_intraday_indexes()
+        await ensure_dxy_indexes()
     except Exception as e:
         print(f"✗ Failed to create intraday bond indexes: {e}")
     
@@ -1354,6 +1356,24 @@ async def get_bond_series_endpoint(series: str, range: str = '1Y', interval: str
         return await get_bond_series(pairs, range, interval)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/dxy/series")
+async def get_dxy_series_endpoint(range: str = '1M', interval: str = '1d'):
+    """
+    US Dollar Index candles from Yahoo Finance (free, fetched on view and stored).
+      range:    1D 1W 1M 3M 6M 1Y 5Y 10Y 25Y 50Y ALL
+      interval: 1m 5m 15m 1h | 1d 1w 1M (see /api/dxy/options for what each period offers)
+    """
+    try:
+        return await get_dxy_series(range, interval)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/dxy/options")
+async def get_dxy_options():
+    return {'ranges': list(DXY_ALLOWED.keys()), 'allowed': DXY_ALLOWED}
 
 
 @app.get("/api/bond/series/options")

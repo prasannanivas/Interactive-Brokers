@@ -1,0 +1,56 @@
+.dxy-header {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.dxy-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dxy-quote {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dxy-last {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.dxy-change {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dxy-change.up { color: var(--bull); }
+.dxy-change.down { color: var(--bear); }
+
+.dxy-period {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.dxy-header .bond-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dxy-refreshing {
+  opacity: 0.6;
+  transition: opacity 0.15s ease;
+}
+
+@media (max-width: 768px) {
+  .dxy-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+}
