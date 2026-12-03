@@ -1392,16 +1392,25 @@ class MACrossBacktestRequest(BaseModel):
     years: int = 3
     cost_bps: float = 1.0          # per side, per position change
     test_fraction: float = 0.3     # last part of history held out for out-of-sample results
+    ma_type: str = 'ema'           # 'ema' (live alerts) or 'jma' (Jurik Moving Average surrogate)
+    jma_phase: int = 100
+    jma_power: int = 2
 
 
 @app.post("/api/backtest/ma-cross")
 async def backtest_ma_cross(req: MACrossBacktestRequest):
-    """Grid-search EMA fast (3-20) / slow (10-60) crossovers for one pair; ranked on train Sharpe, judged on test"""
+    """Grid-search EMA or JMA fast (3-20) / slow (10-60) crossovers for one pair; ranked on train Sharpe,
+    judged on test, compared with the live EMA 9/21"""
     if not monitor.is_connected() or not monitor.client:
         raise HTTPException(status_code=503, detail="Market data API not connected")
     years = min(max(req.years, 1), 10)
     cost_bps = min(max(req.cost_bps, 0.0), 50.0)
     test_fraction = min(max(req.test_fraction, 0.1), 0.5)
+    ma_type = req.ma_type.lower()
+    if ma_type not in ('ema', 'jma'):
+        raise HTTPException(status_code=400, detail="ma_type must be 'ema' or 'jma'")
+    jma_phase = min(max(req.jma_phase, -100), 100)
+    jma_power = min(max(req.jma_power, 1), 5)
     loop = asyncio.get_running_loop()
 
     async def load_closes():
@@ -1412,11 +1421,12 @@ async def backtest_ma_cross(req: MACrossBacktestRequest):
         if closes is None or len(closes) == 0:
             raise HTTPException(status_code=404, detail=f"No daily price history for {req.symbol}")
         try:
-            return await loop.run_in_executor(None, run_backtest, req.symbol, closes, cost_bps, test_fraction)
+            return await loop.run_in_executor(None, run_backtest, req.symbol, closes, cost_bps, test_fraction,
+                                              ma_type, jma_phase, jma_power)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-    return await cached(('bt-result', req.symbol, years, cost_bps, test_fraction), 1800, compute)
+    return await cached(('bt-result', req.symbol, years, cost_bps, test_fraction, ma_type, jma_phase, jma_power), 1800, compute)
 
 
 @app.get("/api/ma-cross-alerts")

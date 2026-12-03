@@ -7,12 +7,14 @@ import { backtestAPI, dataAPI } from '../api/api'
 import { SectionLoader } from '../components/SectionLoader'
 import './BacktestPage.css'
 import ThemeToggle from '../components/ThemeToggle'
-import { ArrowLeft, Download, FlaskConical, Star } from 'lucide-react'
+import { ArrowLeft, Download, FlaskConical, Star, Zap } from 'lucide-react'
 
 const CONCURRENCY = 3
 const SERIES = { best: '#2f5f9e', baseline: '#b8661a', hold: '#43524c' }
 
 const displaySymbol = (s) => (s || '').replace('C:', '')
+const maOf = (r) => r?.ma_label || 'EMA'
+const MA_MODES = [['ema', 'EMA (current)'], ['jma', 'JMA (Jurik)'], ['compare', 'Compare both']]
 const pct = (v, digits = 1) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`)
 const num = (v, digits = 2) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${v.toFixed(digits)}`)
 
@@ -37,13 +39,14 @@ const SharpeHeatmap = ({ result, which }) => {
   const width = left + slow.length * (cell + gap) + 8
   const height = top + fast.length * (cell + gap) + 30
   const isBest = (f, s) => f === result.best.fast && s === result.best.slow
-  const isBase = (f, s) => f === result.baseline.fast && s === result.baseline.slow
+  // the heat map shows this MA type, so the EMA 9/21 marker only applies to EMA runs
+  const isBase = (f, s) => maOf(result) === 'EMA' && f === result.baseline.fast && s === result.baseline.slow
 
   return (
     <div className="bt-heatmap">
       <div className="bt-heatmap-scroll">
         <svg width={width} height={height} role="img"
-          aria-label={`${which === 'test' ? 'Out-of-sample' : 'Train'} Sharpe for each EMA fast/slow combination`}
+          aria-label={`${which === 'test' ? 'Out-of-sample' : 'Train'} Sharpe for each ${maOf(result)} fast/slow combination`}
           onMouseLeave={() => setHover(null)}>
           {fast.map((f, fi) => (
             <text key={`f${f}`} x={left - 6} y={top + fi * (cell + gap) + cell * 0.75} textAnchor="end" className="bt-axis-label">{f}</text>
@@ -52,7 +55,7 @@ const SharpeHeatmap = ({ result, which }) => {
             <text key={`s${s}`} x={left + si * (cell + gap) + cell / 2} y={top + fast.length * (cell + gap) + 14}
               textAnchor="middle" className="bt-axis-label">{s}</text>
           ))}
-          <text x={left + (slow.length * (cell + gap)) / 2} y={height - 2} textAnchor="middle" className="bt-axis-title">Slow EMA</text>
+          <text x={left + (slow.length * (cell + gap)) / 2} y={height - 2} textAnchor="middle" className="bt-axis-title">Slow {maOf(result)}</text>
           {fast.map((f, fi) => slow.map((s, si) => {
             const v = grid[fi][si]
             if (v == null) return null
@@ -69,7 +72,7 @@ const SharpeHeatmap = ({ result, which }) => {
         </svg>
         {hover && (
           <div className="bt-tooltip" style={{ left: hover.x + 20, top: hover.y - 6 }}>
-            <strong>EMA {hover.f} / {hover.s}</strong>
+            <strong>{maOf(result)} {hover.f} / {hover.s}</strong>
             <span>{which === 'test' ? 'Test' : 'Train'} Sharpe {num(hover.v)}</span>
             {(() => {
               const other = (which === 'test' ? result.heatmap.train_sharpe : result.heatmap.test_sharpe)[hover.fi][hover.si]
@@ -81,14 +84,14 @@ const SharpeHeatmap = ({ result, which }) => {
         )}
       </div>
       <div className="bt-heatmap-legend">
-        <span className="bt-axis-title bt-fast-title">Fast EMA ↓</span>
+        <span className="bt-axis-title bt-fast-title">Fast {maOf(result)} ↓</span>
         <span>Sharpe</span>
         <span className="bt-legend-scale">
           <span className="bt-legend-ramp" />
           <span className="bt-legend-ticks"><span>−2</span><span>0</span><span>+2</span></span>
         </span>
         <span className="bt-legend-key"><span className="bt-key-box best" /> Selected best</span>
-        <span className="bt-legend-key"><span className="bt-key-box base" /> EMA 9/21 (current)</span>
+        {maOf(result) === 'EMA' && <span className="bt-legend-key"><span className="bt-key-box base" /> EMA 9/21 (current)</span>}
       </div>
     </div>
   )
@@ -117,7 +120,7 @@ const EquityChart = ({ result }) => {
           <ReferenceLine x={splitDate} stroke="#63716b" strokeDasharray="4 4"
             label={{ value: 'Out-of-sample →', position: 'insideTopRight', fill: '#1c2a26', fontSize: 11 }} />
         )}
-        <Line type="monotone" dataKey="best" name={`Best EMA ${result.best.fast}/${result.best.slow}`} stroke={SERIES.best} strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey="best" name={`Best ${maOf(result)} ${result.best.fast}/${result.best.slow}`} stroke={SERIES.best} strokeWidth={2} dot={false} />
         <Line type="monotone" dataKey="baseline" name="EMA 9/21 (current)" stroke={SERIES.baseline} strokeWidth={2} dot={false} />
         <Line type="monotone" dataKey="hold" name="Buy & hold" stroke={SERIES.hold} strokeWidth={1.5} strokeDasharray="4 3" dot={false} />
       </LineChart>
@@ -143,8 +146,8 @@ const downloadCsv = (filename, header, rows) => {
 
 const TRADE_HEADER = [
   'Pair', 'Strategy', 'Trade #', 'Direction', 'Signal',
-  'Entry date', 'Entry time (ET)', 'Entry price', 'EMA fast at entry', 'EMA slow at entry',
-  'Exit date', 'Exit time (ET)', 'Exit price', 'EMA fast at exit', 'EMA slow at exit', 'Exit reason',
+  'Entry date', 'Entry time (ET)', 'Entry price', 'MA fast at entry', 'MA slow at entry',
+  'Exit date', 'Exit time (ET)', 'Exit price', 'MA fast at exit', 'MA slow at exit', 'Exit reason',
   'Trading days held', 'Calendar days held', 'Pips', 'Pip size',
   'Gross return %', 'Cost %', 'Net return %', 'Best point during trade % (MFE)', 'Worst point during trade % (MAE)',
   'Equity after (start = 1)', 'Period', 'Status', 'Cost bps per side',
@@ -156,7 +159,7 @@ const px = (v) => (v == null ? '' : Number(v.toPrecision(8)))
 // One row per trade; which = 'best' | 'baseline'
 const tradeRows = (r, which) => {
   const combo = which === 'best' ? r.best : r.baseline
-  const label = `EMA ${combo.fast}/${combo.slow}${which === 'baseline' ? ' (current)' : ' (best)'}`
+  const label = which === 'baseline' ? `EMA ${combo.fast}/${combo.slow} (current)` : `${maOf(r)} ${combo.fast}/${combo.slow} (best)`
   return (r.trades?.[which] || []).map(t => [
     displaySymbol(r.symbol), label, t.n, t.direction, t.signal,
     t.entry_date, t.entry_time_et, px(t.entry_price), px(t.entry_ema_fast), px(t.entry_ema_slow),
@@ -178,8 +181,12 @@ const BacktestPage = () => {
   const [years, setYears] = useState(3)
   const [costBps, setCostBps] = useState(1.0)
   const [testFraction, setTestFraction] = useState(0.3)
-  const [results, setResults] = useState({})   // symbol -> result
+  const [maMode, setMaMode] = useState('ema')  // 'ema' | 'jma' | 'compare'
+  const [jmaPhase, setJmaPhase] = useState(100)
+  const [jmaPower, setJmaPower] = useState(2)
+  const [results, setResults] = useState({ ema: {}, jma: {} })   // ma type -> symbol -> result
   const [errors, setErrors] = useState({})     // symbol -> message
+  const [detailType, setDetailType] = useState('jma')           // which type the tables show in compare mode
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState({ done: 0, total: 0 })
   const [active, setActive] = useState(null)
@@ -199,19 +206,21 @@ const BacktestPage = () => {
   const run = async () => {
     const queue = pairs.filter(p => selected.has(p))
     if (queue.length === 0) return
+    const types = maMode === 'compare' ? ['ema', 'jma'] : [maMode]
+    const tasks = queue.flatMap(symbol => types.map(maType => ({ symbol, maType })))
     setRunning(true)
-    setResults({})
+    setResults({ ema: {}, jma: {} })
     setErrors({})
     setActive(null)
-    const total = queue.length
+    const total = tasks.length
     setProgress({ done: 0, total })
     let done = 0
     const worker = async () => {
-      while (queue.length) {
-        const symbol = queue.shift()
+      while (tasks.length) {
+        const { symbol, maType } = tasks.shift()
         try {
-          const res = await backtestAPI.runMACross({ symbol, years, costBps, testFraction })
-          setResults(prev => ({ ...prev, [symbol]: res.data }))
+          const res = await backtestAPI.runMACross({ symbol, years, costBps, testFraction, maType, jmaPhase, jmaPower })
+          setResults(prev => ({ ...prev, [maType]: { ...prev[maType], [symbol]: res.data } }))
         } catch (err) {
           setErrors(prev => ({ ...prev, [symbol]: err.response?.data?.detail || err.message }))
         }
@@ -223,8 +232,12 @@ const BacktestPage = () => {
     setRunning(false)
   }
 
+  const viewType = maMode === 'compare' ? detailType : maMode
+  const viewResults = results[viewType] || {}
+  const viewLabel = viewType.toUpperCase()
+
   const rows = useMemo(() => {
-    const list = Object.values(results).map(r => ({
+    const list = Object.values(viewResults).map(r => ({
       symbol: r.symbol,
       r,
       best: `${r.best.fast}/${r.best.slow}`,
@@ -244,7 +257,34 @@ const BacktestPage = () => {
       if (typeof x === 'string') return x.localeCompare(y) * dir
       return ((x ?? -Infinity) - (y ?? -Infinity)) * dir
     })
-  }, [results, sort])
+  }, [viewResults, sort])
+
+  // EMA vs JMA side by side (compare mode) - pairs that finished both runs
+  const compareRows = useMemo(() => {
+    if (maMode !== 'compare') return []
+    return Object.keys(results.jma).filter(s => results.ema[s]).sort().map(symbol => {
+      const e = results.ema[symbol], j = results.jma[symbol]
+      const rx = j.reaction_vs_ema || {}
+      return {
+        symbol, e, j, rx,
+        edge: (j.best.test.sharpe ?? 0) - (e.best.test.sharpe ?? 0),
+        sameEdge: (j.same_lengths.test.sharpe ?? 0) - (e.same_lengths.test.sharpe ?? 0),
+      }
+    })
+  }, [results, maMode])
+
+  const compareSummary = useMemo(() => {
+    if (!compareRows.length) return null
+    const leads = compareRows.map(r => r.rx.avg_bars_earlier).filter(v => v != null)
+    const sum = (k) => compareRows.reduce((a, r) => a + (r.rx[k] || 0), 0)
+    return {
+      count: compareRows.length,
+      jmaBestWins: compareRows.filter(r => r.edge > 0).length,
+      jmaSameWins: compareRows.filter(r => r.sameEdge > 0).length,
+      avgLead: leads.length ? leads.reduce((a, b) => a + b, 0) / leads.length : null,
+      crossRatio: sum('ema_crosses') ? sum('jma_crosses') / sum('ema_crosses') : null,
+    }
+  }, [compareRows])
 
   const summary = useMemo(() => {
     if (rows.length === 0) return null
@@ -264,11 +304,11 @@ const BacktestPage = () => {
   const sortMark = (key) => (sort.key === key ? (sort.dir > 0 ? ' ▲' : ' ▼') : '')
 
   const exportCsv = () => {
-    const header = ['Pair', 'Best fast', 'Best slow', 'Train Sharpe (smoothed)', 'Test Sharpe', 'Test return', 'Test max drawdown',
+    const header = ['Pair', 'MA', 'Best fast', 'Best slow', 'Train Sharpe (smoothed)', 'Test Sharpe', 'Test return', 'Test max drawdown',
       'Test trades', 'Test win rate', 'EMA 9/21 test Sharpe', 'EMA 9/21 test return', 'Beats 9/21 out-of-sample',
       'Start', 'Out-of-sample from', 'End', 'Cost bps']
     const lines = rows.map(({ r }) => [
-      displaySymbol(r.symbol), r.best.fast, r.best.slow, r.best.train.sharpe_smoothed?.toFixed(3), r.best.test.sharpe?.toFixed(3),
+      displaySymbol(r.symbol), maOf(r), r.best.fast, r.best.slow, r.best.train.sharpe_smoothed?.toFixed(3), r.best.test.sharpe?.toFixed(3),
       r.best.test.total_return?.toFixed(4), r.best.test.max_drawdown?.toFixed(4), r.best.test.trades, r.best.test.win_rate?.toFixed(3),
       r.baseline.test.sharpe?.toFixed(3), r.baseline.test.total_return?.toFixed(4), r.beats_baseline_out_of_sample ? 'yes' : 'no',
       r.start_date, r.split_date, r.end_date, r.cost_bps,
@@ -276,23 +316,24 @@ const BacktestPage = () => {
     const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `ma-cross-backtest-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `ma-cross-backtest-${viewType}-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(a.href)
   }
 
   const exportPairTrades = (r, which) => {
     const combo = which === 'best' ? r.best : r.baseline
-    downloadCsv(`trades-${displaySymbol(r.symbol)}-ema${combo.fast}-${combo.slow}-${today()}.csv`, TRADE_HEADER, tradeRows(r, which))
+    const ma = which === 'baseline' ? 'ema' : maOf(r).toLowerCase()
+    downloadCsv(`trades-${displaySymbol(r.symbol)}-${ma}${combo.fast}-${combo.slow}-${today()}.csv`, TRADE_HEADER, tradeRows(r, which))
   }
 
   const exportAllTrades = () => {
     const all = rows.flatMap(({ r }) => [...tradeRows(r, 'best'), ...tradeRows(r, 'baseline')])
-    downloadCsv(`ma-cross-trades-all-pairs-${today()}.csv`, TRADE_HEADER, all)
+    downloadCsv(`ma-cross-trades-${viewType}-all-pairs-${today()}.csv`, TRADE_HEADER, all)
   }
 
   const visiblePairs = pairs.filter(p => p.toLowerCase().includes(pairFilter.toLowerCase()))
-  const activeResult = active ? results[active] : null
+  const activeResult = active ? viewResults[active] : null
 
   return (
     <div className="bt-page">
@@ -300,7 +341,7 @@ const BacktestPage = () => {
         <button className="bt-back" onClick={() => navigate('/dashboard')}><ArrowLeft size={15} /> Back to Dashboard</button>
         <div>
           <h1><FlaskConical size={24} /> MA Cross Backtest</h1>
-          <p>Find the EMA fast/slow combination with the best risk-adjusted return for each pair, and check it against the current EMA 9/21.</p>
+          <p>Find the fast/slow moving-average combination with the best risk-adjusted return for each pair, and check it against the current EMA 9/21. Compare EMA with the Jurik Moving Average (JMA).</p>
         </div>
         <ThemeToggle className="on-band page-theme-toggle" />
       </div>
@@ -330,6 +371,28 @@ const BacktestPage = () => {
 
           <div className="bt-control-col">
             <div className="bt-control">
+              <label>Moving average</label>
+              <div className="bt-toggle bt-ma-toggle" role="radiogroup" aria-label="Moving average">
+                {MA_MODES.map(([k, label]) => (
+                  <button key={k} role="radio" aria-checked={maMode === k} className={maMode === k ? 'on' : ''}
+                    onClick={() => { setMaMode(k); setActive(null) }} disabled={running}>{label}</button>
+                ))}
+              </div>
+              {maMode !== 'ema' && (
+                <div className="bt-jma-params">
+                  <label htmlFor="bt-jma-phase">Phase
+                    <input id="bt-jma-phase" className="bt-input" type="number" min="-100" max="100" step="10" value={jmaPhase}
+                      onChange={e => setJmaPhase(Number(e.target.value))} disabled={running} />
+                  </label>
+                  <label htmlFor="bt-jma-power">Power
+                    <input id="bt-jma-power" className="bt-input" type="number" min="1" max="5" step="1" value={jmaPower}
+                      onChange={e => setJmaPower(Number(e.target.value))} disabled={running} />
+                  </label>
+                  <span className="bt-hint">JMA script defaults: phase 100, power 2. Lengths are searched like EMA.</span>
+                </div>
+              )}
+            </div>
+            <div className="bt-control">
               <label htmlFor="bt-years">History</label>
               <select id="bt-years" className="bt-input" value={years} onChange={e => setYears(Number(e.target.value))} disabled={running}>
                 {[1, 2, 3, 5, 10].map(y => <option key={y} value={y}>{y} year{y > 1 ? 's' : ''}</option>)}
@@ -348,7 +411,7 @@ const BacktestPage = () => {
               </select>
             </div>
             <button className="bt-run" onClick={run} disabled={running || selected.size === 0}>
-              {running ? `Running… ${progress.done}/${progress.total}` : `Run backtest (${selected.size} pair${selected.size === 1 ? '' : 's'})`}
+              {running ? `Running… ${progress.done}/${progress.total}` : `Run backtest (${selected.size} pair${selected.size === 1 ? '' : 's'}${maMode === 'compare' ? ' × EMA + JMA' : ''})`}
             </button>
             {running && (
               <div className="bt-progress" role="progressbar" aria-valuenow={progress.done} aria-valuemax={progress.total}>
@@ -361,10 +424,11 @@ const BacktestPage = () => {
             <h3>How it works</h3>
             <ul>
               <li>Daily candles, weekends dropped - the same data as the chart and the alerts.</li>
-              <li>Tests every EMA fast 3–20 × slow 10–60 (852 combinations).</li>
+              <li>Tests every fast 3–20 × slow 10–60 (852 combinations) of the chosen moving average: EMA, or the Jurik Moving Average (JMA), a faster, smoother average.</li>
               <li>Always in the market: <strong>long</strong> after a golden cross, <strong>short</strong> after a death cross. Each flip pays the spread cost.</li>
               <li>Ranked by Sharpe on the <strong>earlier</strong> part of the history, averaged over neighbouring settings so stable regions beat lucky spikes.</li>
               <li>Judged on the <strong>later</strong> part it never saw. That out-of-sample result is what matters.</li>
+              <li><strong>Compare both</strong> runs EMA and JMA on the same days and shows how many days earlier JMA 9/21 crosses than EMA 9/21, and how many more crosses (whipsaws) it makes.</li>
             </ul>
           </div>
         </div>
@@ -372,9 +436,9 @@ const BacktestPage = () => {
 
       {summary && (
         <div className="bt-summary">
-          <div><span className="bt-stat">{summary.count}</span><span className="bt-stat-label">pairs tested</span></div>
+          <div><span className="bt-stat">{summary.count}</span><span className="bt-stat-label">pairs tested · {viewLabel}</span></div>
           <div><span className="bt-stat">{summary.beats}/{summary.count}</span><span className="bt-stat-label">beat EMA 9/21 out-of-sample</span></div>
-          <div><span className="bt-stat">{num(summary.medBest)}</span><span className="bt-stat-label">median test Sharpe, optimised</span></div>
+          <div><span className="bt-stat">{num(summary.medBest)}</span><span className="bt-stat-label">median test Sharpe, best {viewLabel}</span></div>
           <div><span className="bt-stat">{num(summary.medBase)}</span><span className="bt-stat-label">median test Sharpe, EMA 9/21</span></div>
           <span className="bt-export-group">
             <button className="bt-export" onClick={exportCsv}><Download size={14} /> Results CSV</button>
@@ -386,15 +450,80 @@ const BacktestPage = () => {
 
       {running && rows.length === 0 && <SectionLoader variant="table" title="Results" label="Running backtests…" />}
 
+      {compareSummary && (
+        <div className="bt-card">
+          <h2><Zap size={18} /> EMA vs JMA <span className="bt-muted">· out-of-sample test Sharpe · reaction measured over the whole test window</span></h2>
+          <div className="bt-summary bt-summary-inline">
+            <div><span className="bt-stat">{compareSummary.avgLead == null ? '–' : `${compareSummary.avgLead >= 0 ? '' : '−'}${Math.abs(compareSummary.avgLead).toFixed(1)} d`}</span>
+              <span className="bt-stat-label">JMA 9/21 crosses {compareSummary.avgLead != null && compareSummary.avgLead < 0 ? 'later' : 'earlier'} than EMA 9/21 (avg)</span></div>
+            <div><span className="bt-stat">{compareSummary.crossRatio == null ? '–' : `${compareSummary.crossRatio.toFixed(1)}×`}</span>
+              <span className="bt-stat-label">as many crosses as EMA (whipsaws)</span></div>
+            <div><span className="bt-stat">{compareSummary.jmaSameWins}/{compareSummary.count}</span><span className="bt-stat-label">pairs where JMA 9/21 beats EMA 9/21</span></div>
+            <div><span className="bt-stat">{compareSummary.jmaBestWins}/{compareSummary.count}</span><span className="bt-stat-label">pairs where best JMA beats best EMA</span></div>
+            <span className="bt-export-group">
+              <button className="bt-export" onClick={() => downloadCsv(`ema-vs-jma-${today()}.csv`,
+                ['Pair', 'EMA 9/21 test Sharpe', 'JMA 9/21 test Sharpe', 'Best EMA', 'Best EMA test Sharpe', 'Best EMA test return', 'Best EMA trades',
+                  'Best JMA', 'Best JMA test Sharpe', 'Best JMA test return', 'Best JMA trades',
+                  'JMA 9/21 avg days earlier', 'JMA 9/21 median days earlier', 'Crosses earlier', 'Same day', 'Later', 'EMA 9/21 crosses', 'JMA 9/21 crosses', 'JMA phase', 'JMA power'],
+                compareRows.map(({ symbol, e, j, rx }) => [displaySymbol(symbol), e.same_lengths.test.sharpe?.toFixed(3), j.same_lengths.test.sharpe?.toFixed(3),
+                  `${e.best.fast}/${e.best.slow}`, e.best.test.sharpe?.toFixed(3), e.best.test.total_return?.toFixed(4), e.best.test.trades,
+                  `${j.best.fast}/${j.best.slow}`, j.best.test.sharpe?.toFixed(3), j.best.test.total_return?.toFixed(4), j.best.test.trades,
+                  rx.avg_bars_earlier?.toFixed(2), rx.median_bars_earlier, rx.earlier, rx.same_day, rx.later, rx.ema_crosses, rx.jma_crosses, j.jma_phase, j.jma_power]))}>
+                <Download size={14} /> Comparison CSV
+              </button>
+            </span>
+          </div>
+          <div className="bt-table-scroll">
+            <table className="bt-table">
+              <thead>
+                <tr>
+                  <th>Pair</th>
+                  <th title="Out-of-sample Sharpe">EMA 9/21</th>
+                  <th title="Out-of-sample Sharpe">JMA 9/21</th>
+                  <th>Best EMA</th>
+                  <th>Best JMA</th>
+                  <th title="How many trading days earlier (+) JMA 9/21 crosses than EMA 9/21, on average">JMA reacts</th>
+                  <th title="Crossovers of the 9/21 lines over the evaluation window">Crosses EMA → JMA</th>
+                  <th>Better</th>
+                </tr>
+              </thead>
+              <tbody>
+                {compareRows.map(({ symbol, e, j, rx, edge }) => (
+                  <tr key={symbol} className={active === symbol ? 'active' : ''} onClick={() => setActive(symbol)}>
+                    <td className="bt-pair-cell">{displaySymbol(symbol)}</td>
+                    <td>{num(e.same_lengths.test.sharpe)}</td>
+                    <td>{num(j.same_lengths.test.sharpe)}</td>
+                    <td><strong>{e.best.fast}/{e.best.slow}</strong> <span className="bt-muted">{num(e.best.test.sharpe)}</span></td>
+                    <td><strong>{j.best.fast}/{j.best.slow}</strong> <span className="bt-muted">{num(j.best.test.sharpe)}</span></td>
+                    <td>{rx.avg_bars_earlier == null ? '–' : `${rx.avg_bars_earlier >= 0 ? '+' : '−'}${Math.abs(rx.avg_bars_earlier).toFixed(1)} d`}
+                      <span className="bt-muted"> ({rx.earlier}/{rx.matched} earlier)</span></td>
+                    <td>{rx.ema_crosses} → {rx.jma_crosses}</td>
+                    <td><span className={`bt-verdict ${edge > 0 ? 'better' : 'worse'}`}>{edge > 0 ? 'JMA' : 'EMA'} {num(Math.abs(edge))}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <div className="bt-card">
-          <h2>Results <span className="bt-muted">· out-of-sample figures unless noted · click a row for details</span></h2>
+          <h2>
+            Results · {viewLabel} <span className="bt-muted">· out-of-sample figures unless noted · click a row for details</span>
+            {maMode === 'compare' && (
+              <span className="bt-toggle bt-inline-toggle" role="tablist">
+                <button className={detailType === 'ema' ? 'on' : ''} onClick={() => setDetailType('ema')}>EMA</button>
+                <button className={detailType === 'jma' ? 'on' : ''} onClick={() => setDetailType('jma')}>JMA</button>
+              </span>
+            )}
+          </h2>
           <div className="bt-table-scroll">
             <table className="bt-table">
               <thead>
                 <tr>
                   <th onClick={() => sortBy('symbol')}>Pair{sortMark('symbol')}</th>
-                  <th onClick={() => sortBy('best')}>Best EMA{sortMark('best')}</th>
+                  <th onClick={() => sortBy('best')}>Best {viewLabel}{sortMark('best')}</th>
                   <th onClick={() => sortBy('trainSharpe')} title="Neighbourhood-average Sharpe on the train period">Train Sharpe{sortMark('trainSharpe')}</th>
                   <th onClick={() => sortBy('testSharpe')}>Test Sharpe{sortMark('testSharpe')}</th>
                   <th onClick={() => sortBy('testReturn')}>Test return{sortMark('testReturn')}</th>
@@ -440,19 +569,30 @@ const BacktestPage = () => {
       {activeResult && (
         <div className="bt-card bt-detail">
           <div className="bt-detail-head">
-            <h2>{displaySymbol(activeResult.symbol)} · best EMA {activeResult.best.fast}/{activeResult.best.slow}</h2>
+            <h2>{displaySymbol(activeResult.symbol)} · best {maOf(activeResult)} {activeResult.best.fast}/{activeResult.best.slow}</h2>
             <span className="bt-muted">
               {activeResult.start_date} → {activeResult.end_date} · out-of-sample from {activeResult.split_date} · {activeResult.cost_bps} bps per side
             </span>
             <span className="bt-export-group bt-detail-exports">
               <button className="bt-export" onClick={() => exportPairTrades(activeResult, 'best')}>
-                <Download size={14} /> Trades: EMA {activeResult.best.fast}/{activeResult.best.slow} ({activeResult.trades?.best?.length ?? 0})
+                <Download size={14} /> Trades: {maOf(activeResult)} {activeResult.best.fast}/{activeResult.best.slow} ({activeResult.trades?.best?.length ?? 0})
               </button>
               <button className="bt-export" onClick={() => exportPairTrades(activeResult, 'baseline')}>
                 <Download size={14} /> Trades: EMA 9/21 ({activeResult.trades?.baseline?.length ?? 0})
               </button>
             </span>
           </div>
+
+          {activeResult.reaction_vs_ema && (() => {
+            const rx = activeResult.reaction_vs_ema
+            return (
+              <p className="bt-reaction">
+                <Zap size={14} /> JMA 9/21 crossed <strong>{rx.avg_bars_earlier == null ? '–' : `${Math.abs(rx.avg_bars_earlier).toFixed(1)} trading days ${rx.avg_bars_earlier >= 0 ? 'earlier' : 'later'}`}</strong> than
+                EMA 9/21 on average (median {rx.median_bars_earlier ?? '–'}): earlier {rx.earlier}, same day {rx.same_day}, later {rx.later} of {rx.matched} matched crosses.
+                It crossed {rx.jma_crosses} times vs {rx.ema_crosses} for EMA. Phase {activeResult.jma_phase}, power {activeResult.jma_power}.
+              </p>
+            )
+          })()}
 
           <div className="bt-detail-grid">
             <div>
@@ -468,7 +608,7 @@ const BacktestPage = () => {
             <div>
               <h3>Top 10 (ranked on train)</h3>
               <table className="bt-table bt-top">
-                <thead><tr><th>EMA</th><th>Train Sharpe</th><th>Test Sharpe</th><th>Test return</th><th>Trades</th></tr></thead>
+                <thead><tr><th>{maOf(activeResult)}</th><th>Train Sharpe</th><th>Test Sharpe</th><th>Test return</th><th>Trades</th></tr></thead>
                 <tbody>
                   {activeResult.top.map(t => (
                     <tr key={`${t.fast}-${t.slow}`}>
@@ -479,8 +619,17 @@ const BacktestPage = () => {
                       <td>{t.test.trades}</td>
                     </tr>
                   ))}
+                  {maOf(activeResult) !== 'EMA' && (
+                    <tr>
+                      <td><strong>9/21</strong> <span className="bt-muted">{maOf(activeResult)}</span></td>
+                      <td>{num(activeResult.same_lengths.train.sharpe_smoothed)}</td>
+                      <td>{num(activeResult.same_lengths.test.sharpe)}</td>
+                      <td>{pct(activeResult.same_lengths.test.total_return)}</td>
+                      <td>{activeResult.same_lengths.test.trades}</td>
+                    </tr>
+                  )}
                   <tr className="bt-baseline-row">
-                    <td><strong>9/21</strong> <span className="bt-muted">current</span></td>
+                    <td><strong>EMA 9/21</strong> <span className="bt-muted">current</span></td>
                     <td>{num(activeResult.baseline.train.sharpe_smoothed)}</td>
                     <td>{num(activeResult.baseline.test.sharpe)}</td>
                     <td>{pct(activeResult.baseline.test.total_return)}</td>

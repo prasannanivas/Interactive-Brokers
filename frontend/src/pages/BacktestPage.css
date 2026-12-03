@@ -306,3 +306,55 @@
   .bt-card, .bt-summary { padding: 16px; }
   .bt-export, .bt-export-group { margin-left: 0; }
 }
+
+.bt-ma-toggle { flex-wrap: wrap; }
+
+.bt-jma-params {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.bt-jma-params label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.bt-jma-params .bt-input { width: 84px; }
+.bt-jma-params .bt-hint { flex-basis: 100%; }
+
+.bt-inline-toggle {
+  display: inline-flex;
+  margin-left: 12px;
+  vertical-align: middle;
+}
+
+.bt-summary-inline {
+  margin: 4px 0 14px;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.bt-reaction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 16px;
+  padding: 10px 14px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.bt-reaction strong { color: var(--text); }

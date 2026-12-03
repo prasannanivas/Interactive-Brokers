@@ -1,10 +1,16 @@
 """
-MA Cross backtest - find the best EMA fast/slow combination per currency pair.
+MA Cross backtest - find the best fast/slow moving-average combination per currency pair.
+
+Two kinds of moving average:
+- EMA (the live MA Cross alerts)
+- JMA - Jurik Moving Average surrogate (Alex Orekhov's TradingView script, phase / power inputs),
+  tested on exactly the same days so the two can be compared. The "vs 9/21" baseline is always the
+  live EMA 9/21, and a JMA run also reports how much earlier JMA 9/21 crosses than EMA 9/21.
 
 Rules (match how the alerts are used):
 - Daily candles, weekends dropped (same as the chart and the live MA Cross alerts).
 - EMA with SMA seed (same formula as IndicatorCalculator.calculate_ema).
-- Always in the market: long while EMA fast > EMA slow, short while EMA fast < EMA slow.
+- Always in the market: long while MA fast > MA slow, short while MA fast < MA slow.
   The position is decided on a day's close and held over the next day.
 - Every change of position pays cost_bps per side (a long->short flip pays twice).
 
@@ -24,6 +30,9 @@ FAST_RANGE = range(3, 21)      # 3..20
 SLOW_RANGE = range(10, 61)     # 10..60
 BASELINE = (9, 21)             # current live alert settings
 TRADING_DAYS = 252
+JMA_PHASE = 100                # defaults of the TradingView JMA script
+JMA_POWER = 2
+REACTION_WINDOW = 15           # bars either side to pair an EMA cross with the matching JMA cross
 MIN_TRAIN_TRADES = 3           # ignore combos that barely trade in the train window
 TOP_N = 10
 EQUITY_POINTS = 400            # downsample equity curves for the chart
@@ -73,6 +82,57 @@ def _ema(closes: np.ndarray, period: int) -> np.ndarray:
     return out
 
 
+def _jma(src: np.ndarray, length: int, phase: int = JMA_PHASE, power: int = JMA_POWER) -> np.ndarray:
+    """Jurik Moving Average surrogate - line-for-line port of the Pine script (everget).
+    Recursions are seeded with the source, so the line starts at price."""
+    phase_ratio = 0.5 if phase < -100 else 2.5 if phase > 100 else phase / 100 + 1.5
+    beta = 0.45 * (length - 1) / (0.45 * (length - 1) + 2)
+    alpha = beta ** power
+    out = np.empty(len(src))
+    e0 = e1 = e2 = None
+    jma = None
+    for i, x in enumerate(src):
+        e0 = (1 - alpha) * x + alpha * (x if e0 is None else e0)
+        e1 = (1 - beta) * (x - e0) + beta * (0.0 if e1 is None else e1)
+        prev = x if jma is None else jma
+        e2 = (1 - alpha) ** 2 * (e0 + phase_ratio * e1 - prev) + alpha ** 2 * (0.0 if e2 is None else e2)
+        jma = e2 + prev
+        out[i] = jma
+    return out
+
+
+def _cross_bars(diff: np.ndarray, a: int, b: int) -> List[tuple]:
+    """(bar index, +1 golden / -1 death) for every sign change of diff within [a, b)."""
+    side = np.sign(diff)
+    out = []
+    for i in range(max(a, 1), b):
+        if side[i] != 0 and side[i - 1] != 0 and side[i] != side[i - 1]:
+            out.append((i, int(side[i])))
+    return out
+
+
+def _reaction(ema_diff: np.ndarray, jma_diff: np.ndarray, a: int, b: int) -> Dict:
+    """How much earlier (+) or later (-) JMA crosses than EMA, in trading days, pairing each EMA cross
+    with the nearest JMA cross in the same direction within REACTION_WINDOW bars."""
+    ema_x, jma_x = _cross_bars(ema_diff, a, b), _cross_bars(jma_diff, a, b)
+    leads = []
+    for i, d in ema_x:
+        near = [j for j, dj in jma_x if dj == d and abs(j - i) <= REACTION_WINDOW]
+        if near:
+            j = min(near, key=lambda j: abs(j - i))
+            leads.append(i - j)
+    return {
+        'ema_crosses': len(ema_x),
+        'jma_crosses': len(jma_x),
+        'matched': len(leads),
+        'avg_bars_earlier': float(np.mean(leads)) if leads else None,
+        'median_bars_earlier': float(np.median(leads)) if leads else None,
+        'earlier': int(sum(1 for x in leads if x > 0)),
+        'same_day': int(sum(1 for x in leads if x == 0)),
+        'later': int(sum(1 for x in leads if x < 0)),
+    }
+
+
 def _metrics(strat: np.ndarray, pos: np.ndarray) -> Dict:
     """Performance of one window. strat: daily strategy returns, pos: position held for each return."""
     n = len(strat)
@@ -111,8 +171,14 @@ def _downsample(idx: np.ndarray, n: int) -> np.ndarray:
     return idx[np.unique(pick)]
 
 
-def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: float = 0.3) -> Dict:
-    """Grid-search EMA fast/slow combos on one pair's daily data (closes Series or OHLC DataFrame)."""
+def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: float = 0.3,
+                 ma_type: str = 'ema', jma_phase: int = JMA_PHASE, jma_power: int = JMA_POWER) -> Dict:
+    """Grid-search fast/slow MA combos (ma_type 'ema' or 'jma') on one pair's daily data
+    (closes Series or OHLC DataFrame)."""
+    ma_type = ma_type.lower()
+    if ma_type not in ('ema', 'jma'):
+        raise ValueError("ma_type must be 'ema' or 'jma'")
+    ma = ma_type.upper()
     if isinstance(closes, pd.DataFrame):
         bars = closes
         closes = bars['close']
@@ -129,15 +195,19 @@ def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: floa
     ret[1:] = c[1:] / c[:-1] - 1.0
     cost = cost_bps / 10000.0
 
-    emas = {p: _ema(c, p) for p in sorted(set(FAST_RANGE) | set(SLOW_RANGE))}
+    periods = sorted(set(FAST_RANGE) | set(SLOW_RANGE))
+    emas = {p: _ema(c, p) for p in periods}
+    lines = {'ema': emas}
+    if ma_type == 'jma':
+        lines['jma'] = {p: _jma(c, p, jma_phase, jma_power) for p in periods}
 
     # Common evaluation window so every combo is judged on the same days
     start = max_slow                      # first index where every EMA (up to 60) is defined
     end = len(c)                          # returns at t use the position decided at t-1
     split = start + int((end - start) * (1 - test_fraction))
 
-    def simulate(fast: int, slow: int):
-        diff = emas[fast] - emas[slow]
+    def simulate(fast: int, slow: int, kind: str = ma_type):
+        diff = lines[kind][fast] - lines[kind][slow]
         side = np.sign(diff)
         # carry the previous side through exact ties / undefined values
         side = pd.Series(np.where(np.isnan(diff), np.nan, np.where(side == 0, np.nan, side))).ffill().fillna(0).values
@@ -181,20 +251,29 @@ def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: floa
     eligible = [x for x in combos if x['train']['trades'] >= MIN_TRAIN_TRADES] or combos
     ranked = sorted(eligible, key=lambda x: x['train']['sharpe_smoothed'], reverse=True)
     best = ranked[0]
-    baseline = next(x for x in combos if (x['fast'], x['slow']) == BASELINE)
+    same_lengths = next(x for x in combos if (x['fast'], x['slow']) == BASELINE)  # 9/21 of this MA type
+    if ma_type == 'ema':
+        baseline = same_lengths
+    else:
+        b_strat, b_held = simulate(*BASELINE, kind='ema')
+        baseline = {'fast': BASELINE[0], 'slow': BASELINE[1],
+                    'train': window(b_strat, b_held, start + 1, split), 'test': window(b_strat, b_held, split, end)}
+        baseline['train']['sharpe_smoothed'] = baseline['train']['sharpe']
 
-    def with_full(combo):
-        strat, held = simulate(combo['fast'], combo['slow'])
+    def with_full(combo, kind=ma_type):
+        strat, held = simulate(combo['fast'], combo['slow'], kind)
         return {**combo, 'full': window(strat, held, start + 1, end)}
 
     best = with_full(best)
-    baseline = with_full(baseline)
+    baseline = with_full(baseline, 'ema')
 
-    def trade_list(fast: int, slow: int) -> List[Dict]:
+    def trade_list(fast: int, slow: int, kind: str = ma_type) -> List[Dict]:
         """Every trade inside the evaluation window. A trade is a run of one position (long/short);
         it is entered at the close before its first day and exited at the close of its last day.
         Costs: one side on entry + one side on exit (a flip closes one trade and opens the next)."""
-        strat, held = simulate(fast, slow)
+        strat, held = simulate(fast, slow, kind)
+        line = lines[kind]
+        label = kind.upper()
         a0 = start + 1
         seg = held[a0:end]
         if len(seg) == 0:
@@ -225,17 +304,18 @@ def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: floa
                 'n': n,
                 'direction': 'LONG' if side > 0 else 'SHORT',
                 'signal': ('Already in position at window start' if first_in_window
-                           else 'Golden cross (EMA fast above slow)' if side > 0 else 'Death cross (EMA fast below slow)'),
+                           else f'Golden cross ({label} fast above slow)' if side > 0 else f'Death cross ({label} fast below slow)'),
                 'entry_date': dates[entry_i].strftime('%Y-%m-%d'),
                 'entry_time_et': _bar_close_et(dates[entry_i]),
                 'entry_price': entry_px,
-                'entry_ema_fast': float(emas[fast][entry_i]),
-                'entry_ema_slow': float(emas[slow][entry_i]),
+                'ma': label,
+                'entry_ema_fast': float(line[fast][entry_i]),
+                'entry_ema_slow': float(line[slow][entry_i]),
                 'exit_date': dates[last].strftime('%Y-%m-%d'),
                 'exit_time_et': None if is_open else _bar_close_et(dates[last]),
                 'exit_price': exit_px,
-                'exit_ema_fast': float(emas[fast][last]),
-                'exit_ema_slow': float(emas[slow][last]),
+                'exit_ema_fast': float(line[fast][last]),
+                'exit_ema_slow': float(line[slow][last]),
                 'exit_reason': 'Still open - marked at latest price' if is_open else ('Death cross - reversed to SHORT' if side > 0 else 'Golden cross - reversed to LONG'),
                 'days': int(b - a),
                 'calendar_days': int((dates[last] - dates[entry_i]).days),
@@ -254,7 +334,7 @@ def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: floa
 
     # Equity curves (best vs baseline vs buy & hold), downsampled for the chart
     b_strat, _ = simulate(best['fast'], best['slow'])
-    base_strat, _ = simulate(*BASELINE)
+    base_strat, _ = simulate(*BASELINE, kind='ema')
     seg = slice(start + 1, end)
     eq_best = np.cumprod(1 + b_strat[seg])
     eq_base = np.cumprod(1 + base_strat[seg])
@@ -262,8 +342,20 @@ def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: floa
     pick = _downsample(np.arange(len(eq_best)), EQUITY_POINTS)
     seg_dates = dates[seg]
 
+    reaction = None
+    if ma_type == 'jma':
+        reaction = _reaction(emas[BASELINE[0]] - emas[BASELINE[1]],
+                             lines['jma'][BASELINE[0]] - lines['jma'][BASELINE[1]], start + 1, end)
+
     return {
         'symbol': symbol,
+        'ma_type': ma_type,
+        'ma_label': ma,
+        'jma_phase': jma_phase if ma_type == 'jma' else None,
+        'jma_power': jma_power if ma_type == 'jma' else None,
+        'same_lengths': {'fast': same_lengths['fast'], 'slow': same_lengths['slow'],
+                         'train': same_lengths['train'], 'test': same_lengths['test']},
+        'reaction_vs_ema': reaction,
         'bars': int(len(c)),
         'start_date': dates[start + 1].strftime('%Y-%m-%d'),
         'split_date': dates[split].strftime('%Y-%m-%d'),
@@ -276,7 +368,7 @@ def run_backtest(symbol: str, closes, cost_bps: float = 1.0, test_fraction: floa
         'beats_baseline_out_of_sample': (best['test']['sharpe'] or 0) > (baseline['test']['sharpe'] or 0),
         'trades': {
             'best': trade_list(best['fast'], best['slow']),
-            'baseline': trade_list(*BASELINE),
+            'baseline': trade_list(*BASELINE, kind='ema'),
         },
         'top': [{'fast': x['fast'], 'slow': x['slow'], 'train': x['train'], 'test': x['test']} for x in ranked[:TOP_N]],
         'heatmap': {'fast': fasts, 'slow': slows, 'train_sharpe': train_grid, 'test_sharpe': test_grid},
