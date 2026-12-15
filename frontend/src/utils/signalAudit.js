@@ -303,8 +303,10 @@ const auditViews = ({ add, item, snaps, matrixSnaps, daily, weekly, hourly, hist
   const closedInRange = snapKeys.filter(d => d < live && d >= rangeStart)
   const sample = new Set(closedInRange.slice(-RECOMPUTE_RECENT_DAYS))
   for (let i = closedInRange.length - RECOMPUTE_RECENT_DAYS - 1; i >= 0; i -= RECOMPUTE_SAMPLE_EVERY) sample.add(closedInRange[i])
-  const mb = matrixSnaps ? matrixBaseSnapshot(matrixSnaps, 7) : null
-  if (mb && snaps.has(mb.date)) sample.add(mb.date)
+  // The matrix Δ can compare with 1 or 7 days ago - check both baselines
+  const DELTA_DAYS = [1, 7]
+  const matrixBases = Object.fromEntries(DELTA_DAYS.map(n => [n, matrixSnaps ? matrixBaseSnapshot(matrixSnaps, n) : null]))
+  for (const b of Object.values(matrixBases)) if (b && snaps.has(b.date)) sample.add(b.date)
   const recompute = {}
   let compared = 0
   const bad = [], borderline = [], coverage = []
@@ -359,26 +361,36 @@ const auditViews = ({ add, item, snaps, matrixSnaps, daily, weekly, hourly, hist
   const ct = calCount(live)
   add({ group: MAT, name: `Matrix vs Calendar: today (${live})`, expected: `Calendar ${ct.buy} buy / ${ct.sell} sell`,
     actual: `Matrix ${mc.bullish} buy / ${mc.bearish} sell`, status: ct.buy === mc.bullish && ct.sell === mc.bearish ? STATUS.PASS : STATUS.FAIL, note: '' })
-  if (!mb) {
-    add({ group: MAT, name: 'Matrix vs Calendar: Δ vs 7 days ago', expected: 'baseline day', actual: 'none', status: STATUS.FAIL, note: 'Matrix could not load its 7-day baseline' })
-  } else {
-    const expectedKey = addDays(live, -7)
+  const prevClose = snapKeys.filter(d => d < live).pop()   // previous trading close (Friday on a Monday)
+  for (const n of DELTA_DAYS) {
+    const mb = matrixBases[n]
+    const label = n === 1 ? '1-day' : `${n}-day`
+    if (!mb) {
+      add({ group: MAT, name: `Matrix vs Calendar: Δ vs ${n} day${n > 1 ? 's' : ''} ago`, expected: 'baseline day', actual: 'none', status: STATUS.FAIL, note: `Matrix could not load its ${label} baseline` })
+      continue
+    }
+    const expectedKey = addDays(live, -n)
     const cb = calCount(mb.date)
     const vsCal = cb.buy != null && listsEqual(mb.buy, calMaps.bullish.get(mb.date)) && listsEqual(mb.sell, calMaps.bearish.get(mb.date))
-    add({ group: MAT, name: `Matrix vs Calendar: 7-day Δ baseline day (close ${mb.date})`,
+    add({ group: MAT, name: `Matrix vs Calendar: ${label} Δ baseline day (close ${mb.date})`,
       expected: `last close on/before ${expectedKey}; Calendar ${cb.buy ?? '–'} buy / ${cb.sell ?? '–'} sell`,
       actual: `${mb.date}; Matrix ${mb.buy.length} buy / ${mb.sell.length} sell${mb.missing.length ? ` (${mb.missing.length} no data)` : ''}`,
       status: mb.date > expectedKey || !vsCal || mb.missing.length ? STATUS.FAIL : STATUS.PASS,
       note: vsCal ? '' : 'Matrix baseline differs from the calendar for the same day' })
+    if (n === 1) {
+      add({ group: MAT, name: 'Matrix 1-day Δ: baseline is the previous trading close', expected: prevClose ?? 'a close before today',
+        actual: mb.date, status: mb.date === prevClose ? STATUS.PASS : STATUS.FAIL,
+        note: mb.date === prevClose ? '' : 'Should compare with the last close before the live day (Friday on a Monday)' })
+    }
     const dMb = tBuy.length - mb.buy.length, dMs = tSell.length - mb.sell.length
     const dCb = cb.buy == null ? null : ct.buy - cb.buy, dCs = cb.sell == null ? null : ct.sell - cb.sell
     const fmt = (v) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${v}`)
-    add({ group: MAT, name: `Matrix Δ vs Calendar Δ: ${live} vs ${mb.date}`, expected: `Calendar Δ bullish ${fmt(dCb)}, Δ bearish ${fmt(dCs)}`,
+    add({ group: MAT, name: `Matrix ${label} Δ vs Calendar Δ: ${live} vs ${mb.date}`, expected: `Calendar Δ bullish ${fmt(dCb)}, Δ bearish ${fmt(dCs)}`,
       actual: `Matrix Δ bullish ${fmt(dMb)}, Δ bearish ${fmt(dMs)}`, status: dCb === dMb && dCs === dMs ? STATUS.PASS : STATUS.FAIL, note: '' })
     const ws = recompute[mb.date] || {}
     const recBuy = E.SLOT_NAMES.filter(sl => ws[sl]?.state === 'BUY'), recSell = E.SLOT_NAMES.filter(sl => ws[sl]?.state === 'SELL')
     const vsRec = listsEqual(mb.buy, recBuy) && listsEqual(mb.sell, recSell)
-    add({ group: MAT, name: `Matrix vs Trading Rules recalculation: 7-day Δ baseline (close ${mb.date})`,
+    add({ group: MAT, name: `Matrix vs Trading Rules recalculation: ${label} Δ baseline (close ${mb.date})`,
       expected: `${recBuy.length} buy / ${recSell.length} sell`, actual: `${mb.buy.length} buy / ${mb.sell.length} sell`,
       status: vsRec ? STATUS.PASS : STATUS.WARN, note: vsRec ? '' : 'Differs - an indicator sits on its threshold that day' })
   }
