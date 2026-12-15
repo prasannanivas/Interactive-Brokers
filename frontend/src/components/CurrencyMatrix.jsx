@@ -101,11 +101,14 @@ const HeatmapCell = ({ value, type, delta, showDelta, isNull, onClick, title, de
 const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   const [filterEmpty, setFilterEmpty] = useState(true)
   const [showDelta, setShowDelta] = useState(true)
-  const [historicalPairData, setHistoricalPairData] = useState(null)
+  const [deltaDays, setDeltaDays] = useState(7)
+  const [historicalByDays, setHistoricalByDays] = useState({})   // { 1: pairData, 7: pairData }
   const [deltaLoading, setDeltaLoading] = useState(false)
+  const historicalPairData = historicalByDays[deltaDays] || null
 
-  // "Δ vs 7 days ago": all 10 rules at the close 7 days before the live day (close
-  // snapshots, shared with the signal calendar / chart volume bars / history popup).
+  // "Δ vs 1 / 7 days ago": all 10 rules at the last close on or before 1 or 7 days before the
+  // live day (on a Monday, "1 day ago" is Friday's close). Both come from the same close
+  // snapshots, shared with the signal calendar / chart volume bars / history popup.
   // Re-run only when the set of pairs changes - the watchlist object is replaced on every
   // live update.
   const symbolsKey = (watchlist || []).map(item => item.symbol).sort().join(',')
@@ -116,20 +119,20 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     const computeHistoricalDeltas = async () => {
       setDeltaLoading(true)
 
-      // All 10 rules at the daily close 7 days before the live day - the same close
+      // All 10 rules at the daily close 1 and 7 days before the live day - the same close
       // snapshots as the signal calendar / chart volume bars, so Δ compares like with like.
       const results = await mapLimit(watchlist, 6, item =>
         fetchCloseSnapshots(item.symbol, { hourlyDays: MATRIX_HOURLY_DAYS })
-          .then(r => ({ symbol: item.symbol, snap: matrixBaseSnapshot(r.snapshots, 7) }))
-          .catch(() => ({ symbol: item.symbol, snap: null }))
+          .then(r => ({ symbol: item.symbol, snaps: { 1: matrixBaseSnapshot(r.snapshots, 1), 7: matrixBaseSnapshot(r.snapshots, 7) } }))
+          .catch(() => ({ symbol: item.symbol, snaps: {} }))
       )
 
-      const histData = {}
-      results.forEach(({ symbol, snap }) => {
+      const byDays = { 1: {}, 7: {} }
+      results.forEach(({ symbol, snaps }) => Object.entries(snaps).forEach(([days, snap]) => {
         if (!snap) return
         const parsed = parsePairSymbol(symbol)
         if (parsed) {
-          histData[`${parsed.base}/${parsed.quote}`] = {
+          byDays[days][`${parsed.base}/${parsed.quote}`] = {
             bullish: snap.buy.length,
             bearish: snap.sell.length,
             neutral: 0,
@@ -138,9 +141,9 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
             date: snap.date,
           }
         }
-      })
+      }))
 
-      setHistoricalPairData(Object.keys(histData).length > 0 ? histData : null)
+      setHistoricalByDays(Object.fromEntries(Object.entries(byDays).filter(([, d]) => Object.keys(d).length > 0)))
       setDeltaLoading(false)
     }
 
@@ -261,7 +264,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
       })
     )
 
-    // Delta matrices vs 7-day-ago snapshot
+    // Delta matrices vs the 1- or 7-day-ago snapshot
     let bullishDelta = null, bearishDelta = null, neutralDelta = null, netDelta = null
 
     if (historicalPairData) {
@@ -442,10 +445,23 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
               disabled={deltaLoading || !historicalPairData}
             />
             <span className="toggle-text">
-              Show Δ vs 7 days ago
+              Show Δ vs
               {deltaLoading && <span className="toggle-hint"> <LoaderCircle size={12} className="spin" /> loading…</span>}
             </span>
           </label>
+          <div className="delta-days" role="radiogroup" aria-label="Compare with">
+            {[[1, '1 day ago'], [7, '7 days ago']].map(([d, label]) => (
+              <button key={d} type="button" role="radio" aria-checked={deltaDays === d}
+                className={`delta-days-btn ${deltaDays === d ? 'on' : ''}`}
+                disabled={deltaLoading || !historicalByDays[d]}
+                title={historicalPairData && deltaDays === d
+                  ? `Compared with the close of ${Object.values(historicalPairData)[0]?.date}`
+                  : d === 1 ? 'Previous daily close (Friday on a Monday)' : 'Daily close a week before'}
+                onClick={() => { setDeltaDays(d); setShowDelta(true) }}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
