@@ -10,7 +10,7 @@ import * as E from './signalEngine'
 import { computeChartIndicators, calculateRSI, calculateEMA, calculateBollingerBands, calculateMACD } from './chartIndicators'
 import { historyFromSnapshots, dailyStates, weeklyStates, SLOT_TO_LOG } from './signalHistory'
 import {
-  fetchCloseSnapshots, calendarMonthSignals, matrixBaseSnapshot, volumeBarsFromSnapshots, liveDayKey,
+  fetchCloseSnapshots, calendarMonthSignals, matrixBaseSnapshot, volumeBarsFromSnapshots, liveDayKey, timeframeBreakdown,
   tableCounts, snapshotCounts, maCrossAlertCounts, MATRIX_HOURLY_DAYS,
 } from './signalViews'
 
@@ -352,6 +352,22 @@ const auditViews = ({ add, item, snaps, matrixSnaps, daily, weekly, hourly, hist
     status: calBad.length || calMissing.length ? STATUS.FAIL : STATUS.PASS,
     note: [...calBad.slice(0, 5), ...calMissing.slice(0, 5).map(d => `${d} missing`)].join('; ') })
   const calCount = (d) => ({ buy: calMaps.bullish.get(d)?.length ?? null, sell: calMaps.bearish.get(d)?.length ?? null })
+
+  // "2H 1D 0W" under each calendar day: hourly + daily + weekly must equal the day's count,
+  // every signal must be a known rule, and no timeframe can exceed its rules (1 H / 7 D / 2 W)
+  const splitBad = []
+  for (const [side, map] of [['bullish', calMaps.bullish], ['bearish', calMaps.bearish]]) {
+    for (const [d, names] of map) {
+      const tf = timeframeBreakdown(names)
+      if (tf.other || tf.hourly + tf.daily + tf.weekly !== names.length || tf.hourly > 1 || tf.daily > 7 || tf.weekly > 2) {
+        splitBad.push(`${d} ${side}: ${tf.hourly}H ${tf.daily}D ${tf.weekly}W${tf.other ? ` + ${tf.other} unknown` : ''} for ${names.length}`)
+      }
+    }
+  }
+  const tfLive = timeframeBreakdown(calMaps.bullish.get(live) || [])
+  add({ group: CAL, name: `Calendar H/D/W split adds up on every day (${calMaps.bullish.size} days, both calendars)`,
+    expected: 'H + D + W = count, max 1H 7D 2W', actual: `${splitBad.length} wrong; today bullish ${tfLive.hourly}H ${tfLive.daily}D ${tfLive.weekly}W`,
+    status: splitBad.length ? STATUS.FAIL : STATUS.PASS, note: splitBad.slice(0, 5).join('; ') })
 
   // ======================================================== MATRIX
   const mc = tableCounts(item)

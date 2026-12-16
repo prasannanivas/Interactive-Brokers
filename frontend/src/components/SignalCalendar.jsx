@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { fetchCloseSnapshots, calendarMonthSignals, liveDayKey, TOTAL_RULES } from '../utils/signalViews'
+import { fetchCloseSnapshots, calendarMonthSignals, liveDayKey, timeframeBreakdown, TOTAL_RULES } from '../utils/signalViews'
 import './SignalCalendar.css'
 import { CalendarDays, CalendarX } from 'lucide-react'
 
@@ -57,11 +57,14 @@ const intensityTier = (count) => {
 // Turns an indicator code like "EMA_200" or "MA_Crossover" into "EMA 200" / "MA Crossover"
 const formatIndicatorName = (code) => code.split('_').join(' ')
 
+const splitText = (tf) => `${tf.hourly}H ${tf.daily}D ${tf.weekly}W`
+
 const buildTooltip = (dateKey, signals) => {
   if (signals === undefined) return dateKey
   if (signals.length === 0) return `${dateKey}: no signals`
+  const tf = timeframeBreakdown(signals)
   const lines = signals.map(s => `  • ${formatIndicatorName(s)}`)
-  return [`${dateKey} (${signals.length}):`, ...lines].join('\n')
+  return [`${dateKey} (${signals.length}: ${tf.hourly} hourly, ${tf.daily} daily, ${tf.weekly} weekly):`, ...lines].join('\n')
 }
 
 const MonthCalendar = ({ year, month, signalsByDate, tone, todayKey, onPrev, onNext, onToday, isCurrentMonth }) => {
@@ -109,6 +112,11 @@ const MonthCalendar = ({ year, month, signalsByDate, tone, todayKey, onPrev, onN
               <span className="signal-cal-day-number">{day}</span>
               {signals !== undefined && (
                 <span className={`signal-cal-day-count ${count === 0 ? 'is-zero' : ''}`}>{count}</span>
+              )}
+              {count > 0 && (
+                <span className="signal-cal-day-split" aria-label="Signals by timeframe: hourly, daily, weekly">
+                  {splitText(timeframeBreakdown(signals))}
+                </span>
               )}
             </div>
           )
@@ -234,7 +242,7 @@ const SignalCalendar = ({ symbol, watchlist }) => {
     <div className="signal-calendar-section">
       <div className="chart-title">
         <h3><CalendarDays size={16} /> Signal History Calendar</h3>
-        <p className="chart-subtitle">Daily signal strength for {symbol} — darker means more indicators agreed. Today matches the dashboard table; past days are the 10 Trading Rules at that day's close. Hover a day to see which indicators fired.</p>
+        <p className="chart-subtitle">Daily signal strength for {symbol} — darker means more indicators agreed. Today matches the dashboard table; past days are the 10 Trading Rules at that day's close. The bottom of each day splits the signals by timeframe: H hourly, D daily, W weekly (of 1 / 7 / 2 rules). Hover a day to see which indicators fired.</p>
       </div>
       <div className="signal-calendar-months">
         <MonthCalendar

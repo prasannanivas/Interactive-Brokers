@@ -4,7 +4,7 @@
 // shows" is exactly what gets verified.
 
 import { historyAPI } from '../api/api'
-import { buildCloseSnapshots, snapshotOnOrBefore, SNAPSHOT_FETCH, TOTAL_RULES, HOURLY_WINDOW_DAYS } from './signalEngine'
+import { buildCloseSnapshots, snapshotOnOrBefore, SNAPSHOT_FETCH, TOTAL_RULES, HOURLY_WINDOW_DAYS, SIGNAL_SLOTS } from './signalEngine'
 
 export { TOTAL_RULES }
 
@@ -86,6 +86,19 @@ export const mapLimit = async (items, limit, fn) => {
 // ---------------------------------------------------------------- "today"
 
 /** The live trading day = date of the latest (forming) daily candle. */
+// ---------------------------------------------------------------- timeframe split
+
+// Timeframe of each Trading Rule (1 hourly, 7 daily, 2 weekly), by its signal name
+const SLOT_TIMEFRAME = Object.fromEntries(SIGNAL_SLOTS.map(([tf, , name]) => [name, tf]))
+const timeframeOf = (name) => SLOT_TIMEFRAME[name] || (/_Hourly$/i.test(name) ? 'hourly' : /_Weekly$/i.test(name) ? 'weekly' : /_Daily$/i.test(name) ? 'daily' : null)
+
+/** How many of the given signals are hourly / daily / weekly rules, e.g. "2H 1D 0W" on the calendar. */
+export const timeframeBreakdown = (names) => {
+  const out = { hourly: 0, daily: 0, weekly: 0, other: 0 }
+  for (const n of names || []) out[timeframeOf(n) || 'other'] += 1
+  return out
+}
+
 export const liveDayKey = (snaps) => {
   let last = null
   for (const k of snaps.keys()) last = k

@@ -160,6 +160,21 @@
   line-height: 1;
 }
 
+.signal-cal-day-split {
+  position: absolute;
+  bottom: 3px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
 .signal-cal-day-count.is-zero {
   color: var(--text-3);
   font-weight: 600;
@@ -214,3 +229,7 @@
 .signal-cal-legend-swatch.tone-bearish.tier-2 { background: color-mix(in srgb, var(--bear) 40%, var(--paper)); border-color: transparent; }
 .signal-cal-legend-swatch.tone-bearish.tier-3 { background: color-mix(in srgb, var(--bear) 72%, var(--paper)); border-color: transparent; }
 .signal-cal-legend-swatch.tone-bearish.tier-4 { background: var(--bear); border-color: transparent; }
+
+@media (max-width: 600px) {
+  .signal-cal-day-split { font-size: 7px; bottom: 2px; }
+}
