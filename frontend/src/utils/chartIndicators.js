@@ -192,6 +192,27 @@ export const calculateEMA = (prices, period) => {
   return ema
 }
 
+// Average True Range, as TradingView's ATR: true range smoothed with Wilder's RMA, seeded with
+// the SMA of the first `period` true ranges. Returns one value per candle (null until warmed up).
+export const calculateATR = (candles, period) => {
+  const out = new Array(candles.length).fill(null)
+  if (candles.length < period) return out
+  let sum = 0, atr = null
+  for (let i = 0; i < candles.length; i++) {
+    const { high, low } = candles[i]
+    const prevClose = i > 0 ? candles[i - 1].close : null
+    const tr = prevClose == null ? high - low : Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose))
+    if (i < period) {
+      sum += tr
+      if (i === period - 1) atr = sum / period
+    } else {
+      atr = (atr * (period - 1) + tr) / period
+    }
+    if (atr != null) out[i] = atr
+  }
+  return out
+}
+
 // Trading Rules.xlsx: Bollinger (20, 2, 0) - EMA. Middle = EMA(period),
 // bands = middle +/- stdDev * population std dev of the last `period` closes.
 // Arrays start at candle period-1 (same alignment as calculateEMA).

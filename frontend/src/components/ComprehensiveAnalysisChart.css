@@ -397,3 +397,38 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ATR 9 / ATR 14 switches on the Price & EMA 9 chart */
+.atr-toggles {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.atr-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.atr-toggle.on {
+  color: var(--text);
+  border-color: var(--atr-color);
+}
+
+.atr-swatch {
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--atr-color);
+  opacity: 0.4;
+}
+
+.atr-toggle.on .atr-swatch { opacity: 1; }

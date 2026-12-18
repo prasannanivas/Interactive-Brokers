@@ -15,6 +15,7 @@ import SignalCalendar from './SignalCalendar'
 import PairEconomicCalendar from './PairEconomicCalendar'
 import { BondRangeToolbar, BondSpreadCustomChart } from './BondSpreadAdvanced'
 import { bondAPI, historyAPI } from '../api/api'
+import { calculateATR } from '../utils/indicatorUtils'
 import './ComprehensiveAnalysisChart.css'
 import { Activity, ArrowLeftRight, ChartNoAxesColumn, ChartNoAxesCombined, Landmark, TrendingUp, TriangleAlert } from 'lucide-react'
 
@@ -49,6 +50,18 @@ const DeltaStatsBar = ({ label, stats, deltaColor }) => {
     </div>
   )
 }
+
+// Price / EMA 9 / ATR colours - TradingView's defaults: blue price line, orange moving average,
+// red ATR (ATR 14 in purple to tell the two apart)
+const PRICE_COLOR = '#2962FF'
+const EMA9_COLOR = '#FF6D00'
+const ATR_SERIES = [
+  { key: 'atr9', name: 'ATR 9', color: '#E53935' },
+  { key: 'atr14', name: 'ATR 14', color: '#8E24AA' },
+]
+
+// Pip size for ATR in pips: 0.01 for JPY-quoted / high-priced pairs, else 0.0001 (same as the backtest)
+const pipSize = (pair, price) => (/JPY$/i.test(pair || '') || price >= 20 ? 0.01 : 0.0001)
 
 const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchlist }) => {
   const [interestRateData, setInterestRateData] = useState([])
@@ -193,7 +206,9 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         spread10Y: lastBond?.spread10Y ?? null,
         spread2Y: lastBond?.spread2Y ?? null,
         price: lastEma9?.price ?? null,
-        ema9: lastEma9?.ema9 ?? null
+        ema9: lastEma9?.ema9 ?? null,
+        atr9: lastEma9?.atr9 ?? null,
+        atr14: lastEma9?.atr14 ?? null
       }
     })
 
@@ -521,6 +536,10 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       const multiplier = 2 / (period + 1)
       let ema = sorted[0].close
 
+      // ATR 9 / 14 from the same daily candles (TradingView formula)
+      const atr9 = calculateATR(sorted, 9)
+      const atr14 = calculateATR(sorted, 14)
+
       const data = sorted.map((candle, i) => {
         if (i === 0) {
           ema = candle.close
@@ -530,7 +549,9 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         return {
           date: candle.time,            // 'YYYY-MM-DD'
           price: candle.close,
-          ema9: parseFloat(ema.toFixed(5))
+          ema9: parseFloat(ema.toFixed(5)),
+          atr9: atr9[i] == null ? null : parseFloat(atr9[i].toFixed(6)),
+          atr14: atr14[i] == null ? null : parseFloat(atr14[i].toFixed(6))
         }
       })
 
@@ -590,6 +611,66 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
     }
   }
 
+  // ATR 9 / ATR 14 can be switched off; they share a right-hand axis (ATR is in price units,
+  // far smaller than the price itself)
+  const [showAtr, setShowAtr] = useState({ atr9: true, atr14: true })
+  const anyAtr = ATR_SERIES.some(a => showAtr[a.key])
+  const atrToggles = (
+    <div className="atr-toggles" role="group" aria-label="ATR lines">
+      {ATR_SERIES.map(a => (
+        <button key={a.key} type="button" aria-pressed={showAtr[a.key]}
+          className={`atr-toggle ${showAtr[a.key] ? 'on' : ''}`} style={{ '--atr-color': a.color }}
+          onClick={() => setShowAtr(prev => ({ ...prev, [a.key]: !prev[a.key] }))}>
+          <span className="atr-swatch" /> {a.name}
+        </button>
+      ))}
+    </div>
+  )
+  const atrTick = (v) => (Number.isFinite(v) ? v.toFixed(pipSize(selectedCurrencyPair, priceChartData.at(-1)?.price) === 0.01 ? 2 : 4) : '')
+
+  const renderPriceChart = (height, syncId) => (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={priceChartData} syncId={syncId} syncMethod="value">
+        <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
+        <XAxis
+          dataKey="date"
+          tickFormatter={formatDate}
+          stroke="#43524c"
+          style={{ fontSize: '12px' }}
+          interval={getTickInterval(mergedData.length)}
+          domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']}
+        />
+        <YAxis
+          yAxisId="price"
+          stroke="#43524c"
+          style={{ fontSize: '12px' }}
+          domain={['auto', 'auto']}
+          label={{ value: 'Price', angle: -90, position: 'insideLeft' }}
+        />
+        {anyAtr && (
+          <YAxis
+            yAxisId="atr"
+            orientation="right"
+            stroke="#43524c"
+            style={{ fontSize: '12px' }}
+            domain={[0, 'auto']}
+            tickFormatter={atrTick}
+            width={56}
+            label={{ value: 'ATR', angle: 90, position: 'insideRight' }}
+          />
+        )}
+        <Tooltip content={<CustomTooltip title="Price" />} />
+        <Legend />
+        <Line yAxisId="price" type="monotone" dataKey="price" name="Price" stroke={PRICE_COLOR} strokeWidth={2} dot={false} />
+        <Line yAxisId="price" type="monotone" dataKey="ema9" name="EMA 9" stroke={EMA9_COLOR} strokeWidth={2} dot={false} />
+        {ATR_SERIES.filter(a => showAtr[a.key]).map(a => (
+          <Line key={a.key} yAxisId="atr" type="monotone" dataKey={a.key} name={a.name} stroke={a.color}
+            strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls={false} />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  )
+
   const CustomTooltip = ({ active, payload, label, title }) => {
     if (active && payload && payload.length) {
       // Interest Rate and Spread charts both plot exactly two series — show
@@ -604,11 +685,21 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       return (
         <div className="custom-tooltip">
           <p className="label">{`${formatFullDate(label)}`}</p>
-          {payload.map((entry, index) => (
-            <p key={index} style={{ color: entry.color }}>
-              {`${entry.name}: ${entry.value}${isRate ? '%' : ''}`}
-            </p>
-          ))}
+          {payload.map((entry, index) => {
+            if (String(entry.dataKey).startsWith('atr') && Number.isFinite(entry.value)) {
+              const pip = pipSize(selectedCurrencyPair, entry.payload?.price)
+              return (
+                <p key={index} style={{ color: entry.color }}>
+                  {`${entry.name}: ${entry.value.toFixed(pip === 0.01 ? 3 : 5)} (${(entry.value / pip).toFixed(1)} pips)`}
+                </p>
+              )
+            }
+            return (
+              <p key={index} style={{ color: entry.color }}>
+                {`${entry.name}: ${entry.value}${isRate ? '%' : ''}`}
+              </p>
+            )
+          })}
           {delta !== null && (
             <p className="custom-tooltip-delta">
               {`Delta: ${delta >= 0 ? '+' : ''}${delta.toFixed(2)}%`}
@@ -825,7 +916,8 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       <div className="chart-section">
         <div className="chart-title">
           <h3><ArrowLeftRight size={16} /> Price & EMA 9 (Daily)</h3>
-          <p className="chart-subtitle">{selectedCurrencyPair}</p>
+          <p className="chart-subtitle">{selectedCurrencyPair} · ATR on the right axis</p>
+          {atrToggles}
         </div>
         {loadingEma9 ? (
           <div className="chart-skeleton">
@@ -834,44 +926,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
             <span className="skeleton-label">Loading price data…</span>
           </div>
         ) : (
-        <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={priceChartData} syncId="comprehensiveAnalysis" syncMethod="value">
-            <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-            <XAxis 
-              dataKey="date" 
-              tickFormatter={formatDate}
-              stroke="#43524c"
-              style={{ fontSize: '12px' }}
-              interval={getTickInterval(mergedData.length)}
-              domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']}
-            />
-            <YAxis 
-              stroke="#43524c"
-              style={{ fontSize: '12px' }}
-              domain={['auto', 'auto']}
-              label={{ value: 'Price', angle: -90, position: 'insideLeft' }}
-            />
-            <Tooltip content={<CustomTooltip title="Price" />} />
-            <Legend />
-            <Line 
-              type="monotone" 
-              dataKey="price" 
-              name="Price"
-              stroke="#6a4a8c" 
-              strokeWidth={2}
-              dot={false}
-            />
-            <Line 
-              type="monotone" 
-              dataKey="ema9" 
-              name="EMA 9"
-              stroke="#b8661a" 
-              strokeWidth={2}
-              dot={false}
-              strokeDasharray="5 5"
-            />
-          </LineChart>
-        </ResponsiveContainer>
+        renderPriceChart(250, 'comprehensiveAnalysis')
         )}
       </div>
 
@@ -1003,19 +1058,10 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
           <div className="chart-section">
             <div className="chart-title">
               <h3><ArrowLeftRight size={16} /> Price & EMA 9 (Daily)</h3>
-              <p className="chart-subtitle">{selectedCurrencyPair}</p>
+              <p className="chart-subtitle">{selectedCurrencyPair} · ATR on the right axis</p>
+              {atrToggles}
             </div>
-            <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={priceChartData} syncId="comprehensiveAnalysisFS" syncMethod="value">
-                <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-                <XAxis dataKey="date" tickFormatter={formatDate} stroke="#43524c" style={{ fontSize: '12px' }} interval={getTickInterval(mergedData.length)} domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']} />
-                <YAxis stroke="#43524c" style={{ fontSize: '12px' }} domain={['auto', 'auto']} label={{ value: 'Price', angle: -90, position: 'insideLeft' }} />
-                <Tooltip content={<CustomTooltip title="Price" />} />
-                <Legend />
-                <Line type="monotone" dataKey="price" name="Price" stroke="#6a4a8c" strokeWidth={2} dot={false} />
-                <Line type="monotone" dataKey="ema9" name="EMA 9" stroke="#b8661a" strokeWidth={2} dot={false} strokeDasharray="5 5" />
-              </LineChart>
-            </ResponsiveContainer>
+            {renderPriceChart(280, 'comprehensiveAnalysisFS')}
           </div>
         </div>
       </FullscreenChartModal>
