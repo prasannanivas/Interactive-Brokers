@@ -60,6 +60,50 @@ const ATR_SERIES = [
   { key: 'atr14', name: 'ATR 14', color: '#8E24AA' },
 ]
 
+// -- Shared time axis --------------------------------------------------------------------------
+// Interest rates, bond spreads and price are drawn on ONE time scale (same domain, same ticks,
+// same axis widths), so a given date sits at the same horizontal position in all three charts.
+const DAY_MS = 86400000
+const AXIS_LEFT_WIDTH = 64
+const AXIS_RIGHT_WIDTH = 56          // ATR axis on the price chart, an empty spacer on the others
+const CHART_MARGIN = { top: 6, right: 8, left: 0, bottom: 0 }
+const INTRADAY_INTERVALS = ['1m', '5m', '15m', '1h']
+const BOND_RANGE_DAYS = { '1D': 7, '1W': 7, '1M': 31, '3M': 92, '6M': 183, '1Y': 365, '5Y': 1826, '10Y': 3652, '25Y': 9131, '50Y': 18262, ALL: 18262 }
+const MAX_FETCH_DAYS = 3652          // price / interest history loaded for long bond periods (10 years)
+
+const todayUtcMs = () => {
+  const now = new Date()
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+}
+
+// Calendar-aligned ticks (Mondays, months, quarters, years) - identical for all three charts
+const buildTimeTicks = (start, end) => {
+  const span = (end - start) / DAY_MS
+  const ticks = []
+  const d = new Date(start)
+  if (span <= 130) {
+    const every = span <= 60 ? 7 : 14
+    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7))
+    for (; d.getTime() <= end; d.setUTCDate(d.getUTCDate() + every)) ticks.push(d.getTime())
+    return ticks
+  }
+  const step = span <= 400 ? 1 : span <= 1200 ? 3 : span <= 4000 ? 12 : 60   // months between ticks
+  d.setUTCDate(1)
+  if (step >= 12) d.setUTCMonth(0)
+  if (step === 60) d.setUTCFullYear(Math.floor(d.getUTCFullYear() / 5) * 5)
+  if (step === 3) d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3)
+  while (d.getTime() < start) d.setUTCMonth(d.getUTCMonth() + step)
+  for (; d.getTime() <= end; d.setUTCMonth(d.getUTCMonth() + step)) ticks.push(d.getTime())
+  return ticks
+}
+
+const timeTickFormatter = (start, end) => {
+  const span = (end - start) / DAY_MS
+  const opts = span <= 130 ? { month: 'short', day: 'numeric' } : span <= 1200 ? { month: 'short', year: 'numeric' } : { year: 'numeric' }
+  const fmt = new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' })
+  return (ms) => fmt.format(new Date(ms))
+}
+
 // Pip size for ATR in pips: 0.01 for JPY-quoted / high-priced pairs, else 0.0001 (same as the backtest)
 const pipSize = (pair, price) => (/JPY$/i.test(pair || '') || price >= 20 ? 0.01 : 0.0001)
 
@@ -75,6 +119,11 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   const [timeframe, setTimeframe] = useState(365)
   // Bond Yield section's own period / candle size (null = follow the page timeframe, synced with other charts)
   const [bondView, setBondView] = useState(null)
+  // The three charts share one window: the page timeframe, or the Bond Yield period when one is
+  // picked (intraday excepted - daily rates / prices have nothing to show inside one day).
+  const bondIntraday = !!bondView && INTRADAY_INTERVALS.includes(bondView.interval)
+  const alignDays = bondView && !bondIntraday ? (BOND_RANGE_DAYS[bondView.range] || timeframe) : timeframe
+  const fetchDays = Math.min(Math.max(timeframe, alignDays), MAX_FETCH_DAYS)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [dataAvailability, setDataAvailability] = useState({
     interestRates: true,
@@ -127,9 +176,9 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
 
   useEffect(() => {
     console.log('🔄 useEffect triggered - loading all data')
-    console.log('Dependencies:', { selectedCurrencyPair, timeframe, watchlistLength: watchlist?.length })
+    console.log('Dependencies:', { selectedCurrencyPair, fetchDays, watchlistLength: watchlist?.length })
     loadAllData()
-  }, [selectedCurrencyPair, timeframe, watchlist])
+  }, [selectedCurrencyPair, fetchDays, watchlist])
 
   // Handle ESC key to close fullscreen
   useEffect(() => {
@@ -201,6 +250,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
 
       return {
         date,
+        ms: Date.parse(date + 'T00:00:00Z'),
         baseRate: lastInterest?.baseRate ?? null,
         quoteRate: lastInterest?.quoteRate ?? null,
         spread10Y: lastBond?.spread10Y ?? null,
@@ -215,16 +265,21 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
     return { commonDateRange: sortedDates, mergedData: merged }
   }, [interestRateData, bondSpreadData, ema9Data])
 
-  // Display only: each chart starts at the first date its own lines have a value,
-  // so a series that begins a day or two after another doesn't leave a blank strip
-  // at the left edge. Charts sync by date (syncMethod="value"), not by row index.
-  const firstWith = (keys) => {
-    const i = mergedData.findIndex(r => keys.some(k => r[k] !== null && r[k] !== undefined))
-    return i <= 0 ? mergedData : mergedData.slice(i)
+  // One window and one set of ticks for all three charts (same domain => same x position for a date)
+  const xEnd = todayUtcMs()
+  const xStart = xEnd - alignDays * DAY_MS
+  const xTicks = useMemo(() => buildTimeTicks(xStart, xEnd), [xStart, xEnd])
+  const xTickFmt = useMemo(() => timeTickFormatter(xStart, xEnd), [xStart, xEnd])
+  const viewRows = useMemo(() => mergedData.filter(r => r.ms >= xStart && r.ms <= xEnd), [mergedData, xStart, xEnd])
+  const interestChartData = viewRows
+  const bondChartData = viewRows
+  const priceChartData = viewRows
+
+  const xAxisProps = {
+    dataKey: 'ms', type: 'number', scale: 'time', domain: [xStart, xEnd], allowDataOverflow: true,
+    ticks: xTicks, tickFormatter: xTickFmt, interval: 0, stroke: '#43524c', style: { fontSize: '12px' },
   }
-  const interestChartData = useMemo(() => firstWith(['baseRate', 'quoteRate']), [mergedData])
-  const bondChartData = useMemo(() => firstWith(['spread10Y', 'spread2Y']), [mergedData])
-  const priceChartData = useMemo(() => firstWith(['price', 'ema9']), [mergedData])
+  const rightSpacer = <YAxis yAxisId="spacer" orientation="right" width={AXIS_RIGHT_WIDTH} tick={false} axisLine={false} tickLine={false} />
 
   // Current/min/max delta (base - quote) over the selected timeframe, for the
   // Interest Rate and Bond Spread charts. Bond spreads are already base-quote
@@ -253,14 +308,21 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   }
 
   const interestRateDelta = useMemo(() => {
-    const withDelta = mergedData
+    const withDelta = viewRows
       .filter(r => r.baseRate !== null && r.quoteRate !== null)
       .map(r => ({ date: r.date, delta: r.baseRate - r.quoteRate }))
     return deltaStats(withDelta, 'delta')
-  }, [mergedData])
+  }, [viewRows])
 
-  const spread10YStats = useMemo(() => deltaStats(mergedData, 'spread10Y'), [mergedData])
-  const spread2YStats = useMemo(() => deltaStats(mergedData, 'spread2Y'), [mergedData])
+  const spread10YStats = useMemo(() => deltaStats(viewRows, 'spread10Y'), [viewRows])
+  const spread2YStats = useMemo(() => deltaStats(viewRows, 'spread2Y'), [viewRows])
+
+  // Bond legend / tooltip / delta readouts list the line that is on top first, so they match the chart
+  const bondSeries = useMemo(() => {
+    const s10 = { key: 'spread10Y', name: '10Y Bond Spread', label: '10Y Delta', color: '#3b82f6', stats: spread10YStats }
+    const s2 = { key: 'spread2Y', name: '2Y Bond Spread', label: '2Y Delta', color: '#ef4444', stats: spread2YStats }
+    return (spread2YStats?.current ?? -Infinity) > (spread10YStats?.current ?? -Infinity) ? [s2, s10] : [s10, s2]
+  }, [spread10YStats, spread2YStats])
 
   const filterDataByTimeframe = (data, dateField = 'date') => {
     if (!data || data.length === 0) return data
@@ -273,7 +335,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
     // local timezone and time of day.
     const now = new Date()
     const todayUTCMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-    const cutoffDate = new Date(todayUTCMidnight - (timeframe * 24 * 60 * 60 * 1000))
+    const cutoffDate = new Date(todayUTCMidnight - (fetchDays * 24 * 60 * 60 * 1000))
 
     const sorted = [...data].sort((a, b) => new Date(a[dateField]) - new Date(b[dateField]))
     const inWindow = sorted.filter(item => new Date(item[dateField]) >= cutoffDate)
@@ -297,7 +359,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       
       // Only the two countries for this pair, over the selected timeframe (the server also
       // includes the last rate before the window so the step line starts at the right level)
-      const response = await bondAPI.getInterestRates(timeframe, [mapping.base.name, mapping.quote.name])
+      const response = await bondAPI.getInterestRates(fetchDays, [mapping.base.name, mapping.quote.name])
       const allData = response.data || []
       
       // Filter data for the two countries we need
@@ -393,19 +455,19 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
 
       // Load bond data for both countries from MongoDB API
       const [base10Y, base2Y, quote10Y, quote2Y] = await Promise.all([
-        bondAPI.getBondYields(baseCountry, '10y', timeframe).then(r => r.data || []).catch(err => {
+        bondAPI.getBondYields(baseCountry, '10y', fetchDays).then(r => r.data || []).catch(err => {
           console.error(`Error loading ${baseCountry} 10y:`, err)
           return []
         }),
-        bondAPI.getBondYields(baseCountry, '2y', timeframe).then(r => r.data || []).catch(err => {
+        bondAPI.getBondYields(baseCountry, '2y', fetchDays).then(r => r.data || []).catch(err => {
           console.error(`Error loading ${baseCountry} 2y:`, err)
           return []
         }),
-        bondAPI.getBondYields(quoteCountry, '10y', timeframe).then(r => r.data || []).catch(err => {
+        bondAPI.getBondYields(quoteCountry, '10y', fetchDays).then(r => r.data || []).catch(err => {
           console.error(`Error loading ${quoteCountry} 10y:`, err)
           return []
         }),
-        bondAPI.getBondYields(quoteCountry, '2y', timeframe).then(r => r.data || []).catch(err => {
+        bondAPI.getBondYields(quoteCountry, '2y', fetchDays).then(r => r.data || []).catch(err => {
           console.error(`Error loading ${quoteCountry} 2y:`, err)
           return []
         })
@@ -518,7 +580,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       // Ensure Polygon ticker format: C:USDCAD
       const symbol = pair.startsWith('C:') ? pair : `C:${pair}`
 
-      const response = await historyAPI.getPriceHistory(symbol, timeframe, 'day')
+      const response = await historyAPI.getPriceHistory(symbol, fetchDays, 'day')
       const candles = response.data?.candles || []
 
       if (candles.length === 0) {
@@ -583,25 +645,6 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
     }))
   }
 
-  // Calculate optimal tick interval based on data length
-  const getTickInterval = (dataLength) => {
-    if (dataLength === 0) return 0
-    
-    // For daily data, show ~10-15 ticks across the chart
-    if (timeframe <= 365) { // 1Y or less
-      return Math.max(1, Math.floor(dataLength / 12))
-    } else if (timeframe <= 1095) { // 3Y
-      return Math.max(1, Math.floor(dataLength / 10))
-    } else { // 5Y
-      return Math.max(1, Math.floor(dataLength / 8))
-    }
-  }
-
-  const formatDate = (dateStr) => {
-    const date = new Date(dateStr)
-    return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
-  }
-
   const formatFullDate = (dateStr) => {
     try {
       const date = new Date(dateStr)
@@ -628,20 +671,62 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   )
   const atrTick = (v) => (Number.isFinite(v) ? v.toFixed(pipSize(selectedCurrencyPair, priceChartData.at(-1)?.price) === 0.01 ? 2 : 4) : '')
 
+  const renderInterestChart = (height, syncId) => (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={interestChartData} syncId={syncId} syncMethod="value" margin={CHART_MARGIN}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
+        <XAxis {...xAxisProps} />
+        <YAxis width={AXIS_LEFT_WIDTH} stroke="#43524c" style={{ fontSize: '12px' }} label={{ value: 'Interest Rate (%)', angle: -90, position: 'insideLeft' }} />
+        {rightSpacer}
+        <Tooltip content={<CustomTooltip title="Interest Rate" />} />
+        <Legend />
+        <Line type="monotone" dataKey="baseRate" name={mapping.base.name} stroke="#3b82f6" strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey="quoteRate" name={mapping.quote.name} stroke="#10b981" strokeWidth={2} dot={false} />
+      </LineChart>
+    </ResponsiveContainer>
+  )
+
+  const bondDeltaRow = (
+    <div className="delta-stats-row">
+      {bondSeries.map(b => b.stats && <DeltaStatsBar key={b.key} label={b.label} stats={b.stats} deltaColor={b.color} />)}
+    </div>
+  )
+
+  const renderBondChart = (height, syncId) => (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={bondChartData} syncId={syncId} syncMethod="value" margin={CHART_MARGIN}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
+        <XAxis {...xAxisProps} />
+        <YAxis width={AXIS_LEFT_WIDTH} stroke="#43524c" style={{ fontSize: '12px' }} label={{ value: 'Spread (%)', angle: -90, position: 'insideLeft' }} />
+        {rightSpacer}
+        <Tooltip content={<CustomTooltip title="Spread" />} />
+        <Legend />
+        {bondSeries.map(b => (
+          <Line key={b.key} type="monotone" dataKey={b.key} name={b.name} stroke={b.color} strokeWidth={2} dot={false} />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  )
+
+  // Custom Bond Yield period: drawn on the same window / ticks / axis widths as the other two charts
+  const renderBondCustom = (height) => (
+    <>
+      <BondSpreadCustomChart baseCountry={mapping.base.name} quoteCountry={mapping.quote.name} view={bondView} height={height}
+        align={bondIntraday ? null : { domain: [xStart, xEnd], ticks: xTicks, tickFormatter: xTickFmt, margin: CHART_MARGIN, leftWidth: AXIS_LEFT_WIDTH, rightWidth: AXIS_RIGHT_WIDTH }} />
+      {bondIntraday && (
+        <p className="bond-footnote">Intraday view: the interest-rate and price charts stay on the page period, since they are daily.</p>
+      )}
+    </>
+  )
+
   const renderPriceChart = (height, syncId) => (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={priceChartData} syncId={syncId} syncMethod="value">
+      <LineChart data={priceChartData} syncId={syncId} syncMethod="value" margin={CHART_MARGIN}>
         <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-        <XAxis
-          dataKey="date"
-          tickFormatter={formatDate}
-          stroke="#43524c"
-          style={{ fontSize: '12px' }}
-          interval={getTickInterval(mergedData.length)}
-          domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']}
-        />
+        <XAxis {...xAxisProps} />
         <YAxis
           yAxisId="price"
+          width={AXIS_LEFT_WIDTH}
           stroke="#43524c"
           style={{ fontSize: '12px' }}
           domain={['auto', 'auto']}
@@ -655,10 +740,11 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
             style={{ fontSize: '12px' }}
             domain={[0, 'auto']}
             tickFormatter={atrTick}
-            width={56}
+            width={AXIS_RIGHT_WIDTH}
             label={{ value: 'ATR', angle: 90, position: 'insideRight' }}
           />
         )}
+        {!anyAtr && rightSpacer}
         <Tooltip content={<CustomTooltip title="Price" />} />
         <Legend />
         <Line yAxisId="price" type="monotone" dataKey="price" name="Price" stroke={PRICE_COLOR} strokeWidth={2} dot={false} />
@@ -680,7 +766,10 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       const isRate = title.includes('Rate')
       const showDelta = (isRate || title === 'Spread') && payload.length === 2
         && Number.isFinite(payload[0]?.value) && Number.isFinite(payload[1]?.value)
-      const delta = showDelta ? payload[0].value - payload[1].value : null
+      const byKey = Object.fromEntries(payload.map(p => [p.dataKey, p.value]))
+      const delta = !showDelta ? null
+        : title === 'Spread' ? byKey.spread10Y - byKey.spread2Y
+        : payload[0].value - payload[1].value
 
       return (
         <div className="custom-tooltip">
@@ -802,42 +891,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
             <p className="unavailable-subtitle">Interest rate data not available for this currency pair</p>
           </div>
         ) : (
-        <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={interestChartData} syncId="comprehensiveAnalysis" syncMethod="value">
-            <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-            <XAxis 
-              dataKey="date" 
-              tickFormatter={formatDate}
-              stroke="#43524c"
-              style={{ fontSize: '12px' }}
-              interval={getTickInterval(mergedData.length)}
-              domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']}
-            />
-            <YAxis 
-              stroke="#43524c"
-              style={{ fontSize: '12px' }}
-              label={{ value: 'Interest Rate (%)', angle: -90, position: 'insideLeft' }}
-            />
-            <Tooltip content={<CustomTooltip title="Interest Rate" />} />
-            <Legend />
-            <Line 
-              type="monotone" 
-              dataKey="baseRate" 
-              name={mapping.base.name}
-              stroke="#3b82f6" 
-              strokeWidth={2}
-              dot={false}
-            />
-            <Line 
-              type="monotone" 
-              dataKey="quoteRate" 
-              name={mapping.quote.name}
-              stroke="#10b981" 
-              strokeWidth={2}
-              dot={false}
-            />
-          </LineChart>
-        </ResponsiveContainer>
+        renderInterestChart(250, 'comprehensiveAnalysis')
         )}
       </div>
 
@@ -849,16 +903,11 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         </div>
         <BondRangeToolbar value={bondView} onChange={setBondView} />
         {bondView ? (
-          <BondSpreadCustomChart baseCountry={mapping.base.name} quoteCountry={mapping.quote.name} view={bondView} height={250} />
+          renderBondCustom(250)
         ) : (
         <>
 
-        {!loadingBond && dataAvailability.bondYields && (spread10YStats || spread2YStats) && (
-          <div className="delta-stats-row">
-            {spread10YStats && <DeltaStatsBar label="10Y Delta" stats={spread10YStats} deltaColor="#3b82f6" />}
-            {spread2YStats && <DeltaStatsBar label="2Y Delta" stats={spread2YStats} deltaColor="#ef4444" />}
-          </div>
-        )}
+        {!loadingBond && dataAvailability.bondYields && (spread10YStats || spread2YStats) && bondDeltaRow}
         {loadingBond ? (
           <div className="chart-skeleton">
             <div className="skeleton-shimmer" />
@@ -871,42 +920,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
             <p className="unavailable-subtitle">Bond yield data not available for this currency pair</p>
           </div>
         ) : (
-        <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={bondChartData} syncId="comprehensiveAnalysis" syncMethod="value">
-            <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-            <XAxis 
-              dataKey="date" 
-              tickFormatter={formatDate}
-              stroke="#43524c"
-              style={{ fontSize: '12px' }}
-              interval={getTickInterval(mergedData.length)}
-              domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']}
-            />
-            <YAxis 
-              stroke="#43524c"
-              style={{ fontSize: '12px' }}
-              label={{ value: 'Spread (%)', angle: -90, position: 'insideLeft' }}
-            />
-            <Tooltip content={<CustomTooltip title="Spread" />} />
-            <Legend />
-            <Line 
-              type="monotone" 
-              dataKey="spread10Y" 
-              name="10Y Bond Spread"
-              stroke="#3b82f6" 
-              strokeWidth={2}
-              dot={false}
-            />
-            <Line 
-              type="monotone" 
-              dataKey="spread2Y" 
-              name="2Y Bond Spread"
-              stroke="#ef4444" 
-              strokeWidth={2}
-              dot={false}
-            />
-          </LineChart>
-        </ResponsiveContainer>
+        renderBondChart(250, 'comprehensiveAnalysis')
         )}
         </>
         )}
@@ -1000,17 +1014,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
                 <p className="unavailable-subtitle">Interest rate data not available for this currency pair</p>
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height={280}>
-                <LineChart data={interestChartData} syncId="comprehensiveAnalysisFS" syncMethod="value">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-                  <XAxis dataKey="date" tickFormatter={formatDate} stroke="#43524c" style={{ fontSize: '12px' }} interval={getTickInterval(mergedData.length)} domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']} />
-                  <YAxis stroke="#43524c" style={{ fontSize: '12px' }} label={{ value: 'Interest Rate (%)', angle: -90, position: 'insideLeft' }} />
-                  <Tooltip content={<CustomTooltip title="Interest Rate" />} />
-                  <Legend />
-                  <Line type="monotone" dataKey="baseRate" name={mapping.base.name} stroke="#3b82f6" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="quoteRate" name={mapping.quote.name} stroke="#10b981" strokeWidth={2} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
+              renderInterestChart(280, 'comprehensiveAnalysisFS')
             )}
           </div>
 
@@ -1022,33 +1026,18 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
             </div>
             <BondRangeToolbar value={bondView} onChange={setBondView} />
             {bondView ? (
-              <BondSpreadCustomChart baseCountry={mapping.base.name} quoteCountry={mapping.quote.name} view={bondView} height={280} />
+              renderBondCustom(280)
             ) : (
             <>
 
-            {dataAvailability.bondYields && (spread10YStats || spread2YStats) && (
-              <div className="delta-stats-row">
-                {spread10YStats && <DeltaStatsBar label="10Y Delta" stats={spread10YStats} deltaColor="#3b82f6" />}
-                {spread2YStats && <DeltaStatsBar label="2Y Delta" stats={spread2YStats} deltaColor="#ef4444" />}
-              </div>
-            )}
+            {dataAvailability.bondYields && (spread10YStats || spread2YStats) && bondDeltaRow}
             {!dataAvailability.bondYields ? (
               <div className="data-not-available">
                 <p><ChartNoAxesColumn size={16} /> DATA NOT AVAILABLE</p>
                 <p className="unavailable-subtitle">Bond yield data not available for this currency pair</p>
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height={280}>
-                <LineChart data={bondChartData} syncId="comprehensiveAnalysisFS" syncMethod="value">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-                  <XAxis dataKey="date" tickFormatter={formatDate} stroke="#43524c" style={{ fontSize: '12px' }} interval={getTickInterval(mergedData.length)} domain={commonDateRange.length > 0 ? [commonDateRange[0], commonDateRange[commonDateRange.length - 1]] : ['dataMin', 'dataMax']} />
-                  <YAxis stroke="#43524c" style={{ fontSize: '12px' }} label={{ value: 'Spread (%)', angle: -90, position: 'insideLeft' }} />
-                  <Tooltip content={<CustomTooltip title="Spread" />} />
-                  <Legend />
-                  <Line type="monotone" dataKey="spread10Y" name="10Y Bond Spread" stroke="#3b82f6" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="spread2Y" name="2Y Bond Spread" stroke="#ef4444" strokeWidth={2} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
+              renderBondChart(280, 'comprehensiveAnalysisFS')
             )}
             </>
             )}

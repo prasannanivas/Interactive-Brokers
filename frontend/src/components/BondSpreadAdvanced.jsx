@@ -100,7 +100,9 @@ const MONTH_TICK = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 's
 const toDate = (t) => new Date(t.length === 10 ? `${t}T00:00:00Z` : t)
 
 // ── Chart for a chosen period / candle size ───────────────────────────────────
-export const BondSpreadCustomChart = ({ baseCountry, quoteCountry, view, height = 250 }) => {
+// `align` (optional): { domain, ticks, tickFormatter, margin, leftWidth, rightWidth } - draws this chart on the
+// same time axis as the other charts on the page so a date sits at the same x position in all of them.
+export const BondSpreadCustomChart = ({ baseCountry, quoteCountry, view, height = 250, align = null }) => {
   const [state, setState] = useState({ loading: true, data: null, error: null })
 
   useEffect(() => {
@@ -183,12 +185,19 @@ export const BondSpreadCustomChart = ({ baseCountry, quoteCountry, view, height 
 
   const s10 = stats('spread10Y')
   const s2 = stats('spread2Y')
+  // Legend / delta readouts list the line that is on top first, so their order matches the chart
+  const series = [
+    { key: 'spread10Y', name: '10Y Bond Spread', label: '10Y Delta', color: SPREAD_10Y, st: s10 },
+    { key: 'spread2Y', name: '2Y Bond Spread', label: '2Y Delta', color: SPREAD_2Y, st: s2 },
+  ]
+  if ((s2?.current ?? -Infinity) > (s10?.current ?? -Infinity)) series.reverse()
+  const shown = align ? rows.filter(r => r.ms >= align.domain[0] && r.ms <= align.domain[1] + 86400000) : rows
   const since = Object.values(state.data?.notes || {}).map(n => n.intraday_since).filter(Boolean).sort()[0]
 
   return (
     <div>
       <div className="delta-stats-row">
-        {[['10Y Delta', s10, SPREAD_10Y], ['2Y Delta', s2, SPREAD_2Y]].map(([label, st, color]) => st && (
+        {series.map(({ label, st, color }) => st && (
           <div className="delta-stats-bar" key={label}>
             <span className="delta-stats-item">
               <span className="delta-stats-label">{label}:</span>
@@ -208,23 +217,30 @@ export const BondSpreadCustomChart = ({ baseCountry, quoteCountry, view, height 
         ))}
       </div>
       <ResponsiveContainer width="100%" height={height}>
-        <LineChart data={rows} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
+        <LineChart data={shown} margin={align ? align.margin : { top: 6, right: 12, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
-          <XAxis dataKey="ms" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={fmtTick}
-            stroke="#43524c" style={{ fontSize: '12px' }} minTickGap={40} />
-          <YAxis stroke="#43524c" style={{ fontSize: '12px' }} domain={['auto', 'auto']}
+          {align ? (
+            <XAxis dataKey="ms" type="number" scale="time" domain={align.domain} allowDataOverflow ticks={align.ticks}
+              tickFormatter={align.tickFormatter} interval={0} stroke="#43524c" style={{ fontSize: '12px' }} />
+          ) : (
+            <XAxis dataKey="ms" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={fmtTick}
+              stroke="#43524c" style={{ fontSize: '12px' }} minTickGap={40} />
+          )}
+          <YAxis stroke="#43524c" style={{ fontSize: '12px' }} domain={['auto', 'auto']} width={align ? align.leftWidth : 60}
             label={{ value: 'Spread (%)', angle: -90, position: 'insideLeft' }} />
+          {align && <YAxis yAxisId="spacer" orientation="right" width={align.rightWidth} tick={false} axisLine={false} tickLine={false} />}
           <Tooltip
             labelFormatter={(ms) => {
-              const r = rows.find(x => x.ms === ms)
+              const r = shown.find(x => x.ms === ms)
               return r ? fmtFull(r.t) : ''
             }}
             formatter={(v, name) => [v == null ? '–' : `${v.toFixed(3)}%`, name]}
             contentStyle={{ borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 12 }}
           />
           <Legend />
-          <Line type="monotone" dataKey="spread10Y" name="10Y Bond Spread" stroke={SPREAD_10Y} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
-          <Line type="monotone" dataKey="spread2Y" name="2Y Bond Spread" stroke={SPREAD_2Y} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
+          {series.map(({ key, name, color }) => (
+            <Line key={key} type="monotone" dataKey={key} name={name} stroke={color} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
+          ))}
         </LineChart>
       </ResponsiveContainer>
       <p className="bond-footnote">
