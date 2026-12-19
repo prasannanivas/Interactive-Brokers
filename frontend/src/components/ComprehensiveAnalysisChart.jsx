@@ -63,6 +63,11 @@ const ATR_SERIES = [
 // Shared time axis: Interest rates, bond spreads and price are drawn on ONE time scale (same domain,
 // same ticks, same axis widths), so a given date sits at the same horizontal position in all three charts.
 const AXIS_LEFT_WIDTH = 64
+// Line colours, also used by the summary card so values match their lines
+const BASE_RATE_COLOR = '#3b82f6'
+const QUOTE_RATE_COLOR = '#10b981'
+const SPREAD_10Y_COLOR = '#3b82f6'
+const SPREAD_2Y_COLOR = '#ef4444'
 const AXIS_RIGHT_WIDTH = 56          // ATR axis on the price chart, an empty spacer on the others
 const CHART_MARGIN = { top: 6, right: 8, left: 0, bottom: 0 }
 
@@ -236,7 +241,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
 
   const xAxisProps = {
     dataKey: 'ms', type: 'number', scale: 'time', domain: [xStart, xEnd], allowDataOverflow: true,
-    ticks: xTicks, tickFormatter: xTickFmt, interval: 0, stroke: '#43524c', style: { fontSize: '12px' },
+    ticks: xTicks, tickFormatter: xTickFmt, interval: 'preserveStartEnd', minTickGap: 12, stroke: '#43524c', style: { fontSize: '12px' },
   }
   const rightSpacer = <YAxis yAxisId="spacer" orientation="right" width={AXIS_RIGHT_WIDTH} tick={false} axisLine={false} tickLine={false} />
 
@@ -278,8 +283,8 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
 
   // Bond legend / tooltip / delta readouts list the line that is on top first, so they match the chart
   const bondSeries = useMemo(() => {
-    const s10 = { key: 'spread10Y', name: '10Y Bond Spread', label: '10Y Delta', color: '#3b82f6', stats: spread10YStats }
-    const s2 = { key: 'spread2Y', name: '2Y Bond Spread', label: '2Y Delta', color: '#ef4444', stats: spread2YStats }
+    const s10 = { key: 'spread10Y', name: '10Y Bond Spread', label: '10Y Delta', color: SPREAD_10Y_COLOR, stats: spread10YStats }
+    const s2 = { key: 'spread2Y', name: '2Y Bond Spread', label: '2Y Delta', color: SPREAD_2Y_COLOR, stats: spread2YStats }
     return bondLineOrder(spread10YStats?.current, spread2YStats?.current)[0] === 'spread2Y' ? [s2, s10] : [s10, s2]
   }, [spread10YStats, spread2YStats])
 
@@ -639,8 +644,8 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         {rightSpacer}
         <Tooltip content={<CustomTooltip title="Interest Rate" />} />
         <Legend />
-        <Line type="monotone" dataKey="baseRate" name={mapping.base.name} stroke="#3b82f6" strokeWidth={2} dot={false} />
-        <Line type="monotone" dataKey="quoteRate" name={mapping.quote.name} stroke="#10b981" strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey="baseRate" name={mapping.base.name} stroke={BASE_RATE_COLOR} strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey="quoteRate" name={mapping.quote.name} stroke={QUOTE_RATE_COLOR} strokeWidth={2} dot={false} />
       </LineChart>
     </ResponsiveContainer>
   )
@@ -904,31 +909,24 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         <div className="summary-card">
           <h4><Activity size={15} /> Current Spread Analysis</h4>
           <div className="summary-content">
-            {bondSpreadData.length > 0 && (
-              <>
-                <div className="summary-item">
-                  <span className="label">10Y Spread:</span>
-                  <span className="value" style={{ color: 'var(--info)' }}>
-                    {bondSpreadData[bondSpreadData.length - 1].spread10Y}%
-                  </span>
-                </div>
-                <div className="summary-item">
-                  <span className="label">2Y Spread:</span>
-                  <span className="value" style={{ color: 'var(--series-violet)' }}>
-                    {bondSpreadData[bondSpreadData.length - 1].spread2Y}%
-                  </span>
-                </div>
-              </>
-            )}
+            {/* Same colours (and top-first order) as the Bond Yield Spread chart */}
+            {bondSpreadData.length > 0 && bondSeries.map(b => (
+              <div className="summary-item" key={b.key}>
+                <span className="label">{b.key === 'spread10Y' ? '10Y' : '2Y'} Spread:</span>
+                <span className="value" style={{ color: b.color }}>
+                  {bondSpreadData[bondSpreadData.length - 1][b.key]}%
+                </span>
+              </div>
+            ))}
             {interestRateData.length > 0 && (
               <>
                 <div className="summary-item">
                   <span className="label">{mapping.base.name} Rate:</span>
-                  <span className="value">{interestRateData[interestRateData.length - 1].baseRate}%</span>
+                  <span className="value" style={{ color: BASE_RATE_COLOR }}>{interestRateData[interestRateData.length - 1].baseRate}%</span>
                 </div>
                 <div className="summary-item">
                   <span className="label">{mapping.quote.name} Rate:</span>
-                  <span className="value">{interestRateData[interestRateData.length - 1].quoteRate}%</span>
+                  <span className="value" style={{ color: QUOTE_RATE_COLOR }}>{interestRateData[interestRateData.length - 1].quoteRate}%</span>
                 </div>
               </>
             )}

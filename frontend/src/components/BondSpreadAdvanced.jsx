@@ -206,7 +206,7 @@ export const BondSpreadCustomChart = ({ baseCountry, quoteCountry, view, height 
           <CartesianGrid strokeDasharray="3 3" stroke="#e6e9e3" />
           {align ? (
             <XAxis dataKey="ms" type="number" scale="time" domain={align.domain} allowDataOverflow ticks={align.ticks}
-              tickFormatter={align.tickFormatter} interval={0} stroke="#43524c" style={{ fontSize: '12px' }} />
+              tickFormatter={align.tickFormatter} interval="preserveStartEnd" minTickGap={12} stroke="#43524c" style={{ fontSize: '12px' }} />
           ) : (
             <XAxis dataKey="ms" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={fmtTick}
               stroke="#43524c" style={{ fontSize: '12px' }} minTickGap={40} />
