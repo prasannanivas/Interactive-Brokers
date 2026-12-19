@@ -3,7 +3,8 @@
 //   Table vs Trading Rules recalculation, Table vs Technical Analysis chart, Table badges,
 //   Calendar vs Table / Trading Rules recalculation, Matrix vs Table / Calendar,
 //   Volume bars vs Table / Calendar, Technical Analysis chart vs Calendar,
-//   History popup vs Calendar, Change log vs Table, MA Cross banner vs Table / Calendar.
+//   History popup vs Calendar, Change log vs Table, MA Cross banner vs Table / Calendar,
+//   Analysis charts (one date bar, one shared x-axis), Bond legend order, Interest Rate matrix.
 // Pure logic (no React) so it also runs from the command line (scripts/signal-audit.mjs).
 
 import * as E from './signalEngine'
@@ -13,6 +14,11 @@ import {
   fetchCloseSnapshots, calendarMonthSignals, matrixBaseSnapshot, volumeBarsFromSnapshots, liveDayKey, timeframeBreakdown,
   tableCounts, snapshotCounts, maCrossAlertCounts, MATRIX_HOURLY_DAYS,
 } from './signalViews'
+import {
+  PAGE_RANGES, RANGE_DAYS, ALLOWED_INTERVALS, DEFAULT_INTERVAL, INTRADAY_CONTEXT_DAYS, MAX_FETCH_DAYS,
+  chartWindow, buildTimeTicks, timeTickFormatter, xFraction, todayUtcMs, bondLineOrder,
+  RATE_COUNTRY, rateDifferential, ratesByCountry,
+} from './analysisViews'
 
 // Windows the chart (ChartModal.jsx) and the history popup (Dashboard.jsx) fetch
 export const CHART_WINDOW_DAYS = { daily: E.DAILY_WINDOW_DAYS, hourly: E.HOURLY_WINDOW_DAYS, weekly: E.WEEKLY_WINDOW_DAYS }
@@ -769,6 +775,106 @@ const auditSymbol = async (item, api, now) => {
   return { symbol, price: tablePrice, checks, summary }
 }
 
+// ---------------------------------------------------------------- analysis charts + rate matrix
+
+// Interest Rate / Bond Yield / Price charts (one period bar, one time axis), Bond legend order and
+// the Interest Rate Differential matrix. Pure logic on fixed inputs - no network.
+export const analysisSelfTest = (watchlist = [], now = new Date()) => {
+  const checks = []
+  const add = (group, name, ok, expected, actual, note = '', soft = false) =>
+    checks.push({ group, name, expected, actual, status: ok ? STATUS.PASS : (soft ? STATUS.WARN : STATUS.FAIL), note })
+  const G1 = 'Analysis charts: date bar'
+  const G2 = 'Analysis charts: x-axis'
+  const G3 = 'Bond Yield legend'
+  const G4 = 'Interest Rate matrix'
+
+  // One date bar: holds the old 6M/1Y/3Y/5Y buttons and the detailed periods
+  const need = ['1D', '1W', '1M', '3M', '6M', '1Y', '3Y', '5Y', '10Y']
+  const missing = need.filter(r => !PAGE_RANGES.includes(r))
+  add(G1, 'One period bar has every period (old 6M/1Y/3Y/5Y + detailed)', !missing.length, need.join(' '), PAGE_RANGES.join(' '),
+    missing.length ? `missing ${missing.join(', ')}` : '')
+  const badRanges = PAGE_RANGES.filter(r => {
+    const allowed = ALLOWED_INTERVALS[r]
+    return !allowed?.length || !allowed.includes(DEFAULT_INTERVAL[r]) || (r !== '1D' && !RANGE_DAYS[r])
+  })
+  add(G1, 'Every period has candle sizes, a valid default and a window', !badRanges.length, '0 broken', `${badRanges.length} broken`, badRanges.join(', '))
+  const longest = Math.max(...Object.values(RANGE_DAYS))
+  add(G1, 'Rates / price history loaded covers the longest period', MAX_FETCH_DAYS >= longest, `>= ${longest} days`, `${MAX_FETCH_DAYS} days`)
+  const intra = chartWindow({ range: '1D', interval: DEFAULT_INTERVAL['1D'] }, now)
+  add(G1, '1D: intraday bonds, rates and price show the last month', intra.intraday && intra.custom && intra.days === INTRADAY_CONTEXT_DAYS,
+    `intraday, ${INTRADAY_CONTEXT_DAYS} days`, `${intra.intraday ? 'intraday' : 'daily'}, ${intra.days} days`)
+
+  // Same window + ticks for the three charts, for every period and candle size
+  const today = todayUtcMs(now)
+  const problems = []
+  for (const r of PAGE_RANGES.filter(x => x !== '1D')) {
+    const daily = chartWindow({ range: r, interval: '1d' }, now)
+    if (daily.end !== today) problems.push(`${r}: ends ${new Date(daily.end).toISOString().slice(0, 10)}, not today`)
+    if (daily.days !== RANGE_DAYS[r]) problems.push(`${r}: ${daily.days} days, expected ${RANGE_DAYS[r]}`)
+    // Interest rate, bond (daily or weekly/monthly candles) and price charts all get this window
+    for (const iv of ALLOWED_INTERVALS[r]) {
+      const w = chartWindow({ range: r, interval: iv }, now)
+      if (w.start !== daily.start || w.end !== daily.end) problems.push(`${r} ${iv}: bond window differs from rates/price`)
+    }
+    const ticks = buildTimeTicks(daily.start, daily.end)
+    const fmt = timeTickFormatter(daily.start, daily.end)
+    if (ticks.length < 3 || ticks.length > 16) problems.push(`${r}: ${ticks.length} date labels`)
+    if (ticks.some((t, i) => t < daily.start || t > daily.end || (i && t <= ticks[i - 1]))) problems.push(`${r}: labels out of order / outside the window`)
+    if (new Set(ticks.map(fmt)).size !== ticks.length) problems.push(`${r}: repeated date labels`)
+    // A date (e.g. Jan 14) sits at the same x position: the fraction depends only on the shared window
+    const probe = daily.start + Math.round(daily.days * 0.37) * DAY_MS
+    const xs = ['interest', 'bond', 'price'].map(() => {
+      const w = chartWindow({ range: r, interval: '1d' }, now)
+      return xFraction(probe, w.start, w.end)
+    })
+    if (Math.max(...xs) - Math.min(...xs) > 1e-12) problems.push(`${r}: same date at different x positions`)
+  }
+  add(G2, 'Interest Rate, Bond Yield and Price charts share one date axis (all periods)', !problems.length,
+    '0 problems', `${problems.length} problems`, problems.slice(0, 5).join('; '))
+
+  // Bond legend lists the line that is on top first (matches the chart colours top to bottom)
+  const cases = [[1.30, 1.59, 'spread2Y'], [1.59, 1.30, 'spread10Y'], [0.5, null, 'spread10Y'], [null, 0.4, 'spread2Y']]
+  const wrongOrder = cases.filter(([a, b, first]) => bondLineOrder(a, b)[0] !== first)
+  add(G3, 'Legend / delta boxes list the line on top first (red 2Y first when 2Y is higher)', !wrongOrder.length,
+    '4/4 cases', `${cases.length - wrongOrder.length}/4 cases`, wrongOrder.map(c => `10Y ${c[0]} 2Y ${c[1]}`).join('; '))
+
+  // Interest Rate Differential = base policy rate - quote policy rate (and its change vs N days ago)
+  const rows = [
+    ['United States', '2026-11-30', 4.0], ['United States', '2026-12-09', 4.25],
+    ['Canada', '2026-11-30', 2.5], ['Canada', '2026-12-09', 2.75],
+    ['Japan', '2026-11-30', 1.25], ['Japan', '2026-12-18', 1.5],
+    ['Switzerland', '2026-10-31', 0.0],
+  ].map(([Country, d, Value]) => ({ Country, DateTime: `${d}T00:00:00`, Value }))
+  const rates = ratesByCountry(rows)
+  const cell = (b, q, before) => rateDifferential(rates, b, q, '2026-12-19', before)
+  const expect = [
+    ['USD', 'JPY', '2026-12-12', 2.75, -0.25], ['USD', 'CAD', '2026-12-12', 1.5, 0], ['USD', 'CAD', '2026-12-05', 1.5, 0],
+    ['JPY', 'CHF', '2026-12-18', 1.5, 0], ['JPY', 'CHF', '2026-12-17', 1.5, 0.25], ['CAD', 'USD', '2026-12-12', -1.5, 0],
+  ]
+  const bad = expect.filter(([b, q, before, v, d]) => {
+    const c = cell(b, q, before)
+    return Math.abs(c.value - v) > 1e-9 || Math.abs(c.delta - d) > 1e-9
+  })
+  add(G4, 'Cell = base rate - quote rate, delta vs 1 / 7 days ago', !bad.length, `${expect.length}/${expect.length} cells`,
+    `${expect.length - bad.length}/${expect.length} cells`, bad.map(e => `${e[0]}/${e[1]}`).join(', '))
+  const anti = [['USD', 'JPY'], ['CAD', 'CHF'], ['JPY', 'USD']].every(([a, b]) =>
+    Math.abs(cell(a, b, '2026-12-12').value + cell(b, a, '2026-12-12').value) < 1e-12)
+  add(G4, 'Mirror cells are opposite (USD/JPY = -JPY/USD)', anti, 'opposite', anti ? 'opposite' : 'not opposite')
+  const edge = cell('USD', 'USD', '2026-12-12').isNull && cell('USD', 'ZAR', '2026-12-12').missing
+  add(G4, 'Same-currency cell is blank, unknown rate is n/a (never 0)', edge, 'blank / n/a', edge ? 'blank / n/a' : 'wrong')
+
+  // Watchlist currencies with no central bank mapped show n/a in the matrix
+  const ccys = new Set()
+  for (const w of watchlist) {
+    const m = String(w.symbol || '').replace('C:', '').match(/^([A-Z]{3})\/?([A-Z]{3})$/)
+    if (m) { ccys.add(m[1]); ccys.add(m[2]) }
+  }
+  const unmapped = [...ccys].filter(c => !RATE_COUNTRY[c]).sort()
+  add(G4, 'Every watchlist currency has a central bank rate', !unmapped.length, '0 unmapped', `${unmapped.length} unmapped`,
+    unmapped.length ? `shown as n/a: ${unmapped.join(', ')}` : `${ccys.size} currencies`, true)
+  return checks
+}
+
 // ---------------------------------------------------------------- runner
 
 // Endpoints the audit may call. None of them touches TradingEconomics (quota-limited):
@@ -830,6 +936,12 @@ export const runSignalAudit = async ({ api: rawApi, symbols = null, concurrency 
     } catch (e) {
       global.push({ group: 'Connections', name: 'MA Cross alerts', expected: 'reachable', actual: 'error', status: STATUS.WARN, note: String(e?.message || e) })
     }
+  }
+
+  try {
+    global.push(...analysisSelfTest(watchlist, now))
+  } catch (e) {
+    global.push({ group: 'Analysis charts: x-axis', name: 'Analysis checks', expected: 'run', actual: 'crashed', status: STATUS.FAIL, note: String(e?.stack || e) })
   }
 
   const items = symbols ? watchlist.filter(w => symbols.includes(w.symbol)) : watchlist

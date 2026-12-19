@@ -4,33 +4,15 @@ import {
 } from 'recharts'
 import { bondAPI } from '../api/api'
 import './BondSpreadAdvanced.css'
+import { BOND_RANGES, ALLOWED_INTERVALS as ALLOWED, DEFAULT_INTERVAL, isIntraday, bondLineOrder } from '../utils/analysisViews'
 
-// Same option set as the server (bond_series.py ALLOWED)
-export const BOND_RANGES = ['1D', '1W', '1M', '3M', '6M', '1Y', '5Y', '10Y', '25Y', '50Y', 'ALL']
-const ALLOWED = {
-  '1D': ['1m', '5m', '15m', '1h'],
-  '1W': ['1d'],
-  '1M': ['1d', '1w'],
-  '3M': ['1d', '1w'],
-  '6M': ['1d', '1w', '1M'],
-  '1Y': ['1d', '1w', '1M'],
-  '3Y': ['1d'],                // page-level period only (daily rows shared with the other charts)
-  '5Y': ['1d', '1w', '1M'],
-  '10Y': ['1d', '1w', '1M'],
-  '25Y': ['1w', '1M'],
-  '50Y': ['1w', '1M'],
-  ALL: ['1w', '1M'],
-}
-const DEFAULT_INTERVAL = {
-  '1D': '5m', '1W': '1d', '1M': '1d', '3M': '1d', '6M': '1d', '1Y': '1d', '3Y': '1d',
-  '5Y': '1w', '10Y': '1w', '25Y': '1M', '50Y': '1M', ALL: '1M',
-}
+export { BOND_RANGES }
+
 const INTERVAL_GROUPS = [
   { label: 'Intraday', items: [['1m', '1 Minute'], ['5m', '5 Minutes'], ['15m', '15 Minutes'], ['1h', '1 Hour']] },
   { label: 'Days', items: [['1d', '1 Day'], ['1w', '1 Week'], ['1M', '1 Month']] },
 ]
 const INTERVAL_LABEL = Object.fromEntries(INTERVAL_GROUPS.flatMap(g => g.items))
-const isIntraday = (iv) => ['1m', '5m', '15m', '1h'].includes(iv)
 
 const SPREAD_10Y = '#3b82f6'
 const SPREAD_2Y = '#ef4444'
@@ -193,7 +175,7 @@ export const BondSpreadCustomChart = ({ baseCountry, quoteCountry, view, height 
     { key: 'spread10Y', name: '10Y Bond Spread', label: '10Y Delta', color: SPREAD_10Y, st: s10 },
     { key: 'spread2Y', name: '2Y Bond Spread', label: '2Y Delta', color: SPREAD_2Y, st: s2 },
   ]
-  if ((s2?.current ?? -Infinity) > (s10?.current ?? -Infinity)) series.reverse()
+  if (bondLineOrder(s10?.current, s2?.current)[0] === 'spread2Y') series.reverse()
   const shown = align ? rows.filter(r => r.ms >= align.domain[0] && r.ms <= align.domain[1] + 86400000) : rows
   const since = Object.values(state.data?.notes || {}).map(n => n.intraday_since).filter(Boolean).sort()[0]
 

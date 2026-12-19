@@ -13,6 +13,7 @@ import FullscreenChartModal from './FullscreenChartModal'
 import SignalCalendar from './SignalCalendar'
 import PairEconomicCalendar from './PairEconomicCalendar'
 import { BondRangeToolbar, BondSpreadCustomChart } from './BondSpreadAdvanced'
+import { PAGE_RANGES, chartWindow, buildTimeTicks, timeTickFormatter, bondLineOrder } from '../utils/analysisViews'
 import { bondAPI, historyAPI } from '../api/api'
 import { calculateATR } from '../utils/indicatorUtils'
 import './ComprehensiveAnalysisChart.css'
@@ -59,52 +60,11 @@ const ATR_SERIES = [
   { key: 'atr14', name: 'ATR 14', color: '#37474F' },
 ]
 
-// -- Shared time axis --------------------------------------------------------------------------
-// Interest rates, bond spreads and price are drawn on ONE time scale (same domain, same ticks,
-// same axis widths), so a given date sits at the same horizontal position in all three charts.
-const DAY_MS = 86400000
+// Shared time axis: Interest rates, bond spreads and price are drawn on ONE time scale (same domain,
+// same ticks, same axis widths), so a given date sits at the same horizontal position in all three charts.
 const AXIS_LEFT_WIDTH = 64
 const AXIS_RIGHT_WIDTH = 56          // ATR axis on the price chart, an empty spacer on the others
 const CHART_MARGIN = { top: 6, right: 8, left: 0, bottom: 0 }
-const INTRADAY_INTERVALS = ['1m', '5m', '15m', '1h']
-// One period bar for all three charts (the candle menu only changes the Bond Yield chart)
-const PAGE_RANGES = ['1D', '1W', '1M', '3M', '6M', '1Y', '3Y', '5Y', '10Y']
-const RANGE_DAYS = { '1W': 7, '1M': 31, '3M': 92, '6M': 183, '1Y': 365, '3Y': 1095, '5Y': 1826, '10Y': 3652 }
-const INTRADAY_CONTEXT_DAYS = 31     // 1D (intraday bonds): rates and price show the last month
-const MAX_FETCH_DAYS = 3652          // price / interest history loaded for long bond periods (10 years)
-
-const todayUtcMs = () => {
-  const now = new Date()
-  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-}
-
-// Calendar-aligned ticks (Mondays, months, quarters, years) - identical for all three charts
-const buildTimeTicks = (start, end) => {
-  const span = (end - start) / DAY_MS
-  const ticks = []
-  const d = new Date(start)
-  if (span <= 130) {
-    const every = span <= 60 ? 7 : 14
-    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7))
-    for (; d.getTime() <= end; d.setUTCDate(d.getUTCDate() + every)) ticks.push(d.getTime())
-    return ticks
-  }
-  const step = span <= 400 ? 1 : span <= 1200 ? 3 : span <= 4000 ? 12 : 60   // months between ticks
-  d.setUTCDate(1)
-  if (step >= 12) d.setUTCMonth(0)
-  if (step === 60) d.setUTCFullYear(Math.floor(d.getUTCFullYear() / 5) * 5)
-  if (step === 3) d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3)
-  while (d.getTime() < start) d.setUTCMonth(d.getUTCMonth() + step)
-  for (; d.getTime() <= end; d.setUTCMonth(d.getUTCMonth() + step)) ticks.push(d.getTime())
-  return ticks
-}
-
-const timeTickFormatter = (start, end) => {
-  const span = (end - start) / DAY_MS
-  const opts = span <= 130 ? { month: 'short', day: 'numeric' } : span <= 1200 ? { month: 'short', year: 'numeric' } : { year: 'numeric' }
-  const fmt = new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' })
-  return (ms) => fmt.format(new Date(ms))
-}
 
 // Pip size for ATR in pips: 0.01 for JPY-quoted / high-priced pairs, else 0.0001 (same as the backtest)
 const pipSize = (pair, price) => (/JPY$/i.test(pair || '') || price >= 20 ? 0.01 : 0.0001)
@@ -123,10 +83,8 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   const bondView = period
   // All three charts share this window. 1D shows intraday bond yields; the daily rate and price
   // charts then show the last month.
-  const bondIntraday = INTRADAY_INTERVALS.includes(period.interval)
-  const bondCustom = period.interval !== '1d'          // weekly / monthly / intraday candles come from the bond series API
-  const alignDays = bondIntraday ? INTRADAY_CONTEXT_DAYS : (RANGE_DAYS[period.range] || 365)
-  const fetchDays = Math.min(alignDays, MAX_FETCH_DAYS)
+  // (weekly / monthly / intraday bond candles come from the bond series API: bondCustom)
+  const { start: xStart, end: xEnd, fetchDays, intraday: bondIntraday, custom: bondCustom } = chartWindow(period)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [dataAvailability, setDataAvailability] = useState({
     interestRates: true,
@@ -269,8 +227,6 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   }, [interestRateData, bondSpreadData, ema9Data])
 
   // One window and one set of ticks for all three charts (same domain => same x position for a date)
-  const xEnd = todayUtcMs()
-  const xStart = xEnd - alignDays * DAY_MS
   const xTicks = useMemo(() => buildTimeTicks(xStart, xEnd), [xStart, xEnd])
   const xTickFmt = useMemo(() => timeTickFormatter(xStart, xEnd), [xStart, xEnd])
   const viewRows = useMemo(() => mergedData.filter(r => r.ms >= xStart && r.ms <= xEnd), [mergedData, xStart, xEnd])
@@ -324,7 +280,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   const bondSeries = useMemo(() => {
     const s10 = { key: 'spread10Y', name: '10Y Bond Spread', label: '10Y Delta', color: '#3b82f6', stats: spread10YStats }
     const s2 = { key: 'spread2Y', name: '2Y Bond Spread', label: '2Y Delta', color: '#ef4444', stats: spread2YStats }
-    return (spread2YStats?.current ?? -Infinity) > (spread10YStats?.current ?? -Infinity) ? [s2, s10] : [s10, s2]
+    return bondLineOrder(spread10YStats?.current, spread2YStats?.current)[0] === 'spread2Y' ? [s2, s10] : [s10, s2]
   }, [spread10YStats, spread2YStats])
 
   const filterDataByTimeframe = (data, dateField = 'date') => {

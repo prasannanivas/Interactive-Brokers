@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import { historyAPI, bondAPI } from '../api/api'
 import { fetchCloseSnapshots, matrixBaseSnapshot, mapLimit, tableCounts, MATRIX_HOURLY_DAYS } from '../utils/signalViews'
+import { RATE_COUNTRY, dayKey, ratesByCountry, rateDifferential } from '../utils/analysisViews'
 import './CurrencyMatrix.css'
 import { Grid3x3, Landmark, LoaderCircle, Scale } from 'lucide-react'
 
@@ -49,22 +50,6 @@ const parsePairSymbol = (rawSymbol) => {
   if (base?.length === 3 && quote?.length === 3) return { base, quote }
   return null
 }
-
-// Central bank (policy rate) country for each currency - same names as the Interest Rate chart
-const RATE_COUNTRY = {
-  USD: 'United States', EUR: 'Euro Area', GBP: 'United Kingdom', JPY: 'Japan', CAD: 'Canada',
-  AUD: 'Australia', NZD: 'New Zealand', CHF: 'Switzerland', NOK: 'Norway', SEK: 'Sweden',
-  DKK: 'Denmark', CNH: 'China', CNY: 'China', CZK: 'Czech Republic', HKD: 'Hong Kong',
-  HUF: 'Hungary', ILS: 'Israel', MXN: 'Mexico', RUB: 'Russia', SGD: 'Singapore',
-}
-
-// Policy rate in force on a given day (points = rate changes, oldest first)
-const rateOn = (points, day) => {
-  if (!points?.length) return null
-  for (let i = points.length - 1; i >= 0; i--) if (points[i].date <= day) return points[i]
-  return null
-}
-const dayKey = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10)
 
 const fmtPct = (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
 const shortDay = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -359,17 +344,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     let cancelled = false
     setRatesError(null)
     bondAPI.getInterestRates(30, ratesKey.split(','))
-      .then(res => {
-        if (cancelled) return
-        const byCountry = {}
-        for (const r of res.data || []) {
-          const date = String(r.DateTime || '').slice(0, 10)
-          if (!date || !Number.isFinite(r.Value)) continue
-          ;(byCountry[r.Country] ||= []).push({ date, value: r.Value })
-        }
-        for (const k of Object.keys(byCountry)) byCountry[k].sort((a, b) => a.date.localeCompare(b.date))
-        setRates(byCountry)
-      })
+      .then(res => { if (!cancelled) setRates(ratesByCountry(res.data)) })
       .catch(err => { if (!cancelled) setRatesError(err.response?.data?.detail || err.message) })
     return () => { cancelled = true }
   }, [ratesKey])
@@ -483,12 +458,10 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   const today = dayKey(0)
   const before = dayKey(deltaDays)
   const rateCell = (base, quote) => {
-    if (base === quote) return { isNull: true }
-    const b = rateOn(rates?.[RATE_COUNTRY[base]], today), q = rateOn(rates?.[RATE_COUNTRY[quote]], today)
-    if (!b || !q) return { missing: true, title: `${base}/${quote}: no interest rate for ${!b ? base : quote}` }
-    const value = b.value - q.value
-    const bPrev = rateOn(rates[RATE_COUNTRY[base]], before), qPrev = rateOn(rates[RATE_COUNTRY[quote]], before)
-    const delta = bPrev && qPrev ? value - (bPrev.value - qPrev.value) : null
+    const cell = rateDifferential(rates, base, quote, today, before)
+    if (cell.isNull) return cell
+    const { b, q, value, delta } = cell
+    if (cell.missing) return { missing: true, title: `${base}/${quote}: no interest rate for ${!b ? base : quote}` }
     const title = [
       `${base}/${quote} interest rate differential: ${fmtPct(value)}`,
       `${base} (${RATE_COUNTRY[base]}): ${b.value.toFixed(2)}%  · set ${shortDay(b.date)}`,
