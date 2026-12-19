@@ -9,7 +9,6 @@ import {
   Legend,
   ResponsiveContainer
 } from 'recharts'
-import TimeframeSelector from './TimeframeSelector'
 import FullscreenChartModal from './FullscreenChartModal'
 import SignalCalendar from './SignalCalendar'
 import PairEconomicCalendar from './PairEconomicCalendar'
@@ -68,7 +67,10 @@ const AXIS_LEFT_WIDTH = 64
 const AXIS_RIGHT_WIDTH = 56          // ATR axis on the price chart, an empty spacer on the others
 const CHART_MARGIN = { top: 6, right: 8, left: 0, bottom: 0 }
 const INTRADAY_INTERVALS = ['1m', '5m', '15m', '1h']
-const BOND_RANGE_DAYS = { '1D': 7, '1W': 7, '1M': 31, '3M': 92, '6M': 183, '1Y': 365, '5Y': 1826, '10Y': 3652, '25Y': 9131, '50Y': 18262, ALL: 18262 }
+// One period bar for all three charts (the candle menu only changes the Bond Yield chart)
+const PAGE_RANGES = ['1D', '1W', '1M', '3M', '6M', '1Y', '3Y', '5Y', '10Y']
+const RANGE_DAYS = { '1W': 7, '1M': 31, '3M': 92, '6M': 183, '1Y': 365, '3Y': 1095, '5Y': 1826, '10Y': 3652 }
+const INTRADAY_CONTEXT_DAYS = 31     // 1D (intraday bonds): rates and price show the last month
 const MAX_FETCH_DAYS = 3652          // price / interest history loaded for long bond periods (10 years)
 
 const todayUtcMs = () => {
@@ -116,14 +118,15 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
   const [loadingEma9, setLoadingEma9] = useState(true)
   const loading = loadingInterest || loadingBond || loadingEma9
   const [error, setError] = useState(null)
-  const [timeframe, setTimeframe] = useState(365)
-  // Bond Yield section's own period / candle size (null = follow the page timeframe, synced with other charts)
-  const [bondView, setBondView] = useState(null)
-  // The three charts share one window: the page timeframe, or the Bond Yield period when one is
-  // picked (intraday excepted - daily rates / prices have nothing to show inside one day).
-  const bondIntraday = !!bondView && INTRADAY_INTERVALS.includes(bondView.interval)
-  const alignDays = bondView && !bondIntraday ? (BOND_RANGE_DAYS[bondView.range] || timeframe) : timeframe
-  const fetchDays = Math.min(Math.max(timeframe, alignDays), MAX_FETCH_DAYS)
+  // Page period + Bond Yield candle size, shared by all three charts
+  const [period, setPeriod] = useState({ range: '1Y', interval: '1d' })
+  const bondView = period
+  // All three charts share this window. 1D shows intraday bond yields; the daily rate and price
+  // charts then show the last month.
+  const bondIntraday = INTRADAY_INTERVALS.includes(period.interval)
+  const bondCustom = period.interval !== '1d'          // weekly / monthly / intraday candles come from the bond series API
+  const alignDays = bondIntraday ? INTRADAY_CONTEXT_DAYS : (RANGE_DAYS[period.range] || 365)
+  const fetchDays = Math.min(alignDays, MAX_FETCH_DAYS)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [dataAvailability, setDataAvailability] = useState({
     interestRates: true,
@@ -714,7 +717,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
       <BondSpreadCustomChart baseCountry={mapping.base.name} quoteCountry={mapping.quote.name} view={bondView} height={height}
         align={bondIntraday ? null : { domain: [xStart, xEnd], ticks: xTicks, tickFormatter: xTickFmt, margin: CHART_MARGIN, leftWidth: AXIS_LEFT_WIDTH, rightWidth: AXIS_RIGHT_WIDTH }} />
       {bondIntraday && (
-        <p className="bond-footnote">Intraday view: the interest-rate and price charts stay on the page period, since they are daily.</p>
+        <p className="bond-footnote">Intraday bond yields: the interest-rate and price charts show the last month, since they are daily.</p>
       )}
     </>
   )
@@ -857,11 +860,8 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         </div>
       </div>
 
-      {/* Timeframe Selector */}
-      <TimeframeSelector
-        selectedTimeframe={timeframe}
-        onTimeframeChange={setTimeframe}
-      />
+      {/* One period bar for all three charts */}
+      <BondRangeToolbar value={period} onChange={setPeriod} ranges={PAGE_RANGES} showSync={false} />
 
       {error && (
         <div className="chart-error" style={{ margin: '0 0 16px 0' }}>
@@ -901,8 +901,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
           <h3><TrendingUp size={16} /> Bond Yield Spread</h3>
           <p className="chart-subtitle">Difference between {mapping.base.name} and {mapping.quote.name}</p>
         </div>
-        <BondRangeToolbar value={bondView} onChange={setBondView} />
-        {bondView ? (
+        {bondCustom ? (
           renderBondCustom(250)
         ) : (
         <>
@@ -994,10 +993,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         title={`Comprehensive Currency Analysis - ${selectedCurrencyPair}`}
       >
         <div className="fullscreen-content">
-          <TimeframeSelector
-            selectedTimeframe={timeframe}
-            onTimeframeChange={setTimeframe}
-          />
+          <BondRangeToolbar value={period} onChange={setPeriod} ranges={PAGE_RANGES} showSync={false} />
 
           {/* 1. Interest Rate Comparison */}
           <div className="chart-section">
@@ -1024,8 +1020,7 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
               <h3><TrendingUp size={16} /> Bond Yield Spread</h3>
               <p className="chart-subtitle">Difference between {mapping.base.name} and {mapping.quote.name}</p>
             </div>
-            <BondRangeToolbar value={bondView} onChange={setBondView} />
-            {bondView ? (
+            {bondCustom ? (
               renderBondCustom(280)
             ) : (
             <>

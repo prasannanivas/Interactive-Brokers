@@ -168,10 +168,6 @@ export const bondAPI = {
       timeout: 90000,
     }),
   
-  // Last few daily closes for many countries in one call: { country: [{date, close}, ...] }
-  getBondLatest: (countries, maturity = '10y', points = 15) =>
-    tradingApi.get('/api/bond/latest', { params: { countries: countries.join(','), maturity, points } }),
-
   getBondYieldsByCountry: (country, maturity, days = 365) => 
     tradingApi.get(`/api/bond/yields/${country}`, { params: { maturity, days } }),
   

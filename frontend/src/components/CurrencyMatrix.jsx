@@ -50,28 +50,27 @@ const parsePairSymbol = (rawSymbol) => {
   return null
 }
 
-// 10Y government bond used for each currency (EUR = German Bund, the Euro Area benchmark)
-const BOND_COUNTRY = {
+// Central bank (policy rate) country for each currency - same names as the Interest Rate chart
+const RATE_COUNTRY = {
   USD: 'United States', EUR: 'Euro Area', GBP: 'United Kingdom', JPY: 'Japan', CAD: 'Canada',
   AUD: 'Australia', NZD: 'New Zealand', CHF: 'Switzerland', NOK: 'Norway', SEK: 'Sweden',
   DKK: 'Denmark', CNH: 'China', CNY: 'China', CZK: 'Czech Republic', HKD: 'Hong Kong',
   HUF: 'Hungary', ILS: 'Israel', MXN: 'Mexico', RUB: 'Russia', SGD: 'Singapore',
 }
 
-// Close on or before (latest date - days); points are oldest first
-const closeDaysBack = (points, days) => {
+// Policy rate in force on a given day (points = rate changes, oldest first)
+const rateOn = (points, day) => {
   if (!points?.length) return null
-  const last = points[points.length - 1]
-  const cutoff = new Date(Date.parse(last.date + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10)
-  for (let i = points.length - 1; i >= 0; i--) if (points[i].date <= cutoff) return points[i]
+  for (let i = points.length - 1; i >= 0; i--) if (points[i].date <= day) return points[i]
   return null
 }
+const dayKey = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10)
 
 const fmtPct = (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
 const shortDay = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-// Green when the base currency's 10Y pays more (positive carry long), red when it pays less
-const yieldDiffColor = (v) => {
+// Green when the base currency's policy rate is higher (positive carry long), red when lower
+const rateDiffColor = (v) => {
   if (v === null) return 'var(--paper-3)'
   if (Math.abs(v) < 0.005) return 'var(--paper)'
   const pct = Math.round(Math.min(Math.abs(v) / 5, 1) * 55)
@@ -128,9 +127,9 @@ const HeatmapCell = ({ value, type, delta, showDelta, isNull, onClick, title, de
 
 const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   const [filterEmpty, setFilterEmpty] = useState(true)
-  // Latest 10Y closes per country (for the yield-differential matrix)
-  const [bondCloses, setBondCloses] = useState(null)
-  const [bondError, setBondError] = useState(null)
+  // Policy-rate history per country (for the interest-rate differential matrix)
+  const [rates, setRates] = useState(null)
+  const [ratesError, setRatesError] = useState(null)
   const [showDelta, setShowDelta] = useState(true)
   const [deltaDays, setDeltaDays] = useState(7)
   const [historicalByDays, setHistoricalByDays] = useState({})   // { 1: pairData, 7: pairData }
@@ -345,24 +344,35 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     }
   }, [watchlist, filterEmpty, historicalPairData])
 
-  const bondCountries = useMemo(() => {
+  const rateCountries = useMemo(() => {
     const set = new Set()
     for (const c of [...(matrixData?.rowCurrencies || []), ...(matrixData?.colCurrencies || [])]) {
-      if (BOND_COUNTRY[c]) set.add(BOND_COUNTRY[c])
+      if (RATE_COUNTRY[c]) set.add(RATE_COUNTRY[c])
     }
     return [...set].sort()
   }, [matrixData])
-  const bondKey = bondCountries.join(',')
+  const ratesKey = rateCountries.join(',')
 
+  // Same source as the Interest Rate chart; the server also returns the rate in force before the window
   useEffect(() => {
-    if (!bondKey) return
+    if (!ratesKey) return
     let cancelled = false
-    setBondError(null)
-    bondAPI.getBondLatest(bondKey.split(','), '10y', 15)
-      .then(res => { if (!cancelled) setBondCloses(res.data || {}) })
-      .catch(err => { if (!cancelled) setBondError(err.response?.data?.detail || err.message) })
+    setRatesError(null)
+    bondAPI.getInterestRates(30, ratesKey.split(','))
+      .then(res => {
+        if (cancelled) return
+        const byCountry = {}
+        for (const r of res.data || []) {
+          const date = String(r.DateTime || '').slice(0, 10)
+          if (!date || !Number.isFinite(r.Value)) continue
+          ;(byCountry[r.Country] ||= []).push({ date, value: r.Value })
+        }
+        for (const k of Object.keys(byCountry)) byCountry[k].sort((a, b) => a.date.localeCompare(b.date))
+        setRates(byCountry)
+      })
+      .catch(err => { if (!cancelled) setRatesError(err.response?.data?.detail || err.message) })
     return () => { cancelled = true }
-  }, [bondKey])
+  }, [ratesKey])
 
   if (!matrixData) {
     return (
@@ -469,35 +479,32 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     </div>
   )
 
-  // ── 10Y yield differential: base 10Y - quote 10Y (the long carry of the pair) ──
-  const latest10Y = (ccy) => {
-    const pts = bondCloses?.[BOND_COUNTRY[ccy]]
-    return pts?.length ? pts[pts.length - 1] : null
-  }
-  const yieldCell = (base, quote) => {
+  // ── Interest rate differential: base policy rate - quote policy rate (the long carry of the pair) ──
+  const today = dayKey(0)
+  const before = dayKey(deltaDays)
+  const rateCell = (base, quote) => {
     if (base === quote) return { isNull: true }
-    const b = latest10Y(base), q = latest10Y(quote)
-    if (!b || !q) return { missing: true, title: `${base}/${quote}: no 10Y yield for ${!b ? base : quote}` }
-    const value = b.close - q.close
-    const bPrev = closeDaysBack(bondCloses[BOND_COUNTRY[base]], deltaDays)
-    const qPrev = closeDaysBack(bondCloses[BOND_COUNTRY[quote]], deltaDays)
-    const delta = bPrev && qPrev ? value - (bPrev.close - qPrev.close) : null
+    const b = rateOn(rates?.[RATE_COUNTRY[base]], today), q = rateOn(rates?.[RATE_COUNTRY[quote]], today)
+    if (!b || !q) return { missing: true, title: `${base}/${quote}: no interest rate for ${!b ? base : quote}` }
+    const value = b.value - q.value
+    const bPrev = rateOn(rates[RATE_COUNTRY[base]], before), qPrev = rateOn(rates[RATE_COUNTRY[quote]], before)
+    const delta = bPrev && qPrev ? value - (bPrev.value - qPrev.value) : null
     const title = [
-      `${base}/${quote} 10Y differential: ${fmtPct(value)}`,
-      `${base} (${BOND_COUNTRY[base]}) 10Y: ${b.close.toFixed(3)}%  · ${shortDay(b.date)}`,
-      `${quote} (${BOND_COUNTRY[quote]}) 10Y: ${q.close.toFixed(3)}%  · ${shortDay(q.date)}`,
+      `${base}/${quote} interest rate differential: ${fmtPct(value)}`,
+      `${base} (${RATE_COUNTRY[base]}): ${b.value.toFixed(2)}%  · set ${shortDay(b.date)}`,
+      `${quote} (${RATE_COUNTRY[quote]}): ${q.value.toFixed(2)}%  · set ${shortDay(q.date)}`,
       delta !== null ? `Change vs ${deltaDays === 1 ? '1 day' : '7 days'} ago: ${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(0)} bp` : null,
     ].filter(Boolean).join('\n')
     return { value, delta, title }
   }
 
-  const renderYieldMatrix = () => (
+  const renderRateMatrix = () => (
     <div className="matrix-panel">
-      <h3 className="matrix-title"><Landmark size={16} /> 10Y Yield Differential (Base − Quote)</h3>
+      <h3 className="matrix-title"><Landmark size={16} /> Interest Rate Differential (Base − Quote)</h3>
       <p className="matrix-note">
-        Base currency's 10-year government bond yield minus the quote currency's: positive (green) = you earn carry holding the pair long.
+        Base currency's central bank rate minus the quote currency's (same rates as the Interest Rate chart): positive (green) = you earn carry holding the pair long.
         {showDelta && ` Small number = change in basis points vs ${deltaDays === 1 ? '1 day' : '7 days'} ago.`}
-        {bondError && <span className="matrix-note-error"> Couldn't load yields: {bondError}</span>}
+        {ratesError && <span className="matrix-note-error"> Couldn't load interest rates: {ratesError}</span>}
       </p>
       <div className="matrix-table-wrapper">
         <table className="currency-matrix-table">
@@ -512,15 +519,15 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
               <tr key={base}>
                 <th className={`matrix-row-header ink-${base.toLowerCase()}`}>{base}</th>
                 {colCurrencies.map(quote => {
-                  const cell = yieldCell(base, quote)
+                  const cell = rateCell(base, quote)
                   if (cell.isNull) return <td key={quote} className="matrix-cell diagonal" style={{ backgroundColor: 'var(--paper-3)' }}>—</td>
-                  if (cell.missing || !bondCloses) {
-                    return <td key={quote} className="matrix-cell" title={cell.title} style={{ color: 'var(--text-3)' }}>{bondCloses ? 'n/a' : '…'}</td>
+                  if (cell.missing || !rates) {
+                    return <td key={quote} className="matrix-cell" title={cell.title} style={{ color: 'var(--text-3)' }}>{rates ? 'n/a' : '…'}</td>
                   }
                   const bp = cell.delta === null ? null : Math.round(cell.delta * 100)
                   return (
                     <td key={quote} className="matrix-cell yield-cell" title={cell.title}
-                      style={{ backgroundColor: yieldDiffColor(cell.value), fontWeight: 'bold', cursor: 'pointer', position: 'relative' }}
+                      style={{ backgroundColor: rateDiffColor(cell.value), fontWeight: 'bold', cursor: 'pointer', position: 'relative' }}
                       onClick={() => onPairClick && onPairClick(`C:${base}${quote}`, 'net')}>
                       {fmtPct(cell.value)}
                       {showDelta && bp !== null && (
@@ -591,7 +598,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
         {renderMatrix(bearishMatrix, 'bearish', 'Bearish Signals', <span className="dot dot-bear" />, bearishDelta)}
         {renderMatrix(neutralMatrix, 'neutral', 'Neutral Signals', <span className="dot dot-neutral" />, neutralDelta)}
         {renderMatrix(netMatrix, 'net', 'Net Signal (Bullish − Bearish)', <Scale size={16} />, netDelta)}
-        {renderYieldMatrix()}
+        {renderRateMatrix()}
       </div>
     </div>
   )

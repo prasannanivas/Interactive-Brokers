@@ -1614,40 +1614,6 @@ async def get_bond_yields(
         )
 
 
-@app.get("/api/bond/latest")
-async def get_bond_latest(countries: str, maturity: str = '10y', points: int = 15):
-    """
-    Latest daily closes for several countries at once (for the yield-differential matrix).
-      countries: comma-separated names, e.g. "United States,Canada,Japan"
-      returns {country: [{date: 'YYYY-MM-DD', close}, ...]} oldest first, last `points` closes each.
-    Reads stored history; one stale series triggers the usual batched refresh of all bonds.
-    """
-    names = [c.strip() for c in countries.split(',') if c.strip()][:40]
-    if not names:
-        raise HTTPException(status_code=400, detail="Pass at least one country")
-    maturity = maturity.lower()
-    points = max(1, min(points, 60))
-    await ensure_bond_fresh(names[0], maturity)   # refreshes every stale series in one request
-    return await cached(('bond-latest', tuple(sorted(names)), maturity, points), 600,
-                        lambda: _load_bond_latest(names, maturity, points))
-
-
-async def _load_bond_latest(names: List[str], maturity: str, points: int) -> dict:
-    pipeline = [
-        {'$match': {'country': {'$in': names}, 'maturity': maturity}},
-        {'$project': {'country': 1, 'data': {'$slice': ['$data', -(points + 10)]}}},
-    ]
-    out = {}
-    async for doc in get_bond_yields_collection().aggregate(pipeline):
-        rows = sorted((p for p in doc.get('data') or [] if p.get('date_obj') and p.get('close') is not None),
-                      key=lambda p: p['date_obj'])
-        by_day = {}
-        for p in rows:
-            by_day[p['date_obj'].strftime('%Y-%m-%d')] = float(p['close'])
-        out[doc['country']] = [{'date': d, 'close': c} for d, c in sorted(by_day.items())][-points:]
-    return out
-
-
 async def _load_bond_yields(country: Optional[str], maturity: Optional[str], days: int, limit: int) -> List[dict]:
     collection = get_bond_yields_collection()
 

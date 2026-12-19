@@ -14,6 +14,7 @@ const ALLOWED = {
   '3M': ['1d', '1w'],
   '6M': ['1d', '1w', '1M'],
   '1Y': ['1d', '1w', '1M'],
+  '3Y': ['1d'],                // page-level period only (daily rows shared with the other charts)
   '5Y': ['1d', '1w', '1M'],
   '10Y': ['1d', '1w', '1M'],
   '25Y': ['1w', '1M'],
@@ -21,7 +22,7 @@ const ALLOWED = {
   ALL: ['1w', '1M'],
 }
 const DEFAULT_INTERVAL = {
-  '1D': '5m', '1W': '1d', '1M': '1d', '3M': '1d', '6M': '1d', '1Y': '1d',
+  '1D': '5m', '1W': '1d', '1M': '1d', '3M': '1d', '6M': '1d', '1Y': '1d', '3Y': '1d',
   '5Y': '1w', '10Y': '1w', '25Y': '1M', '50Y': '1M', ALL: '1M',
 }
 const INTERVAL_GROUPS = [
@@ -34,8 +35,8 @@ const isIntraday = (iv) => ['1m', '5m', '15m', '1h'].includes(iv)
 const SPREAD_10Y = '#3b82f6'
 const SPREAD_2Y = '#ef4444'
 
-// ── Toolbar: "Sync with page" or a chosen period + candle size ────────────────
-export const BondRangeToolbar = ({ value, onChange }) => {
+// ── Toolbar: period + candle size. `showSync` adds a "Sync with page" chip (value null) ──
+export const BondRangeToolbar = ({ value, onChange, ranges = BOND_RANGES, showSync = true }) => {
   const [open, setOpen] = useState(false)
   const range = value?.range
   const interval = value?.interval
@@ -47,12 +48,14 @@ export const BondRangeToolbar = ({ value, onChange }) => {
 
   return (
     <div className="bond-toolbar">
-      <button className={`bond-chip ${!value ? 'on' : ''}`} onClick={() => onChange(null)}
-        title="Follow the page timeframe and stay synced with the other charts">
-        Sync with page
-      </button>
+      {showSync && (
+        <button className={`bond-chip ${!value ? 'on' : ''}`} onClick={() => onChange(null)}
+          title="Follow the page timeframe and stay synced with the other charts">
+          Sync with page
+        </button>
+      )}
       <div className="bond-ranges" role="group" aria-label="Period">
-        {BOND_RANGES.map(r => (
+        {ranges.map(r => (
           <button key={r} className={`bond-range ${range === r ? 'on' : ''}`} onClick={() => pickRange(r)}>
             {r === 'ALL' ? 'All' : r}
           </button>
