@@ -1,8 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react'
-import { historyAPI } from '../api/api'
+import { historyAPI, bondAPI } from '../api/api'
 import { fetchCloseSnapshots, matrixBaseSnapshot, mapLimit, tableCounts, MATRIX_HOURLY_DAYS } from '../utils/signalViews'
 import './CurrencyMatrix.css'
-import { Grid3x3, LoaderCircle, Scale } from 'lucide-react'
+import { Grid3x3, Landmark, LoaderCircle, Scale } from 'lucide-react'
 
 // ── Module-level helpers (pure, no state) ─────────────────────────────────────
 
@@ -48,6 +48,34 @@ const parsePairSymbol = (rawSymbol) => {
 
   if (base?.length === 3 && quote?.length === 3) return { base, quote }
   return null
+}
+
+// 10Y government bond used for each currency (EUR = German Bund, the Euro Area benchmark)
+const BOND_COUNTRY = {
+  USD: 'United States', EUR: 'Euro Area', GBP: 'United Kingdom', JPY: 'Japan', CAD: 'Canada',
+  AUD: 'Australia', NZD: 'New Zealand', CHF: 'Switzerland', NOK: 'Norway', SEK: 'Sweden',
+  DKK: 'Denmark', CNH: 'China', CNY: 'China', CZK: 'Czech Republic', HKD: 'Hong Kong',
+  HUF: 'Hungary', ILS: 'Israel', MXN: 'Mexico', RUB: 'Russia', SGD: 'Singapore',
+}
+
+// Close on or before (latest date - days); points are oldest first
+const closeDaysBack = (points, days) => {
+  if (!points?.length) return null
+  const last = points[points.length - 1]
+  const cutoff = new Date(Date.parse(last.date + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10)
+  for (let i = points.length - 1; i >= 0; i--) if (points[i].date <= cutoff) return points[i]
+  return null
+}
+
+const fmtPct = (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
+const shortDay = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+
+// Green when the base currency's 10Y pays more (positive carry long), red when it pays less
+const yieldDiffColor = (v) => {
+  if (v === null) return 'var(--paper-3)'
+  if (Math.abs(v) < 0.005) return 'var(--paper)'
+  const pct = Math.round(Math.min(Math.abs(v) / 5, 1) * 55)
+  return `color-mix(in srgb, ${v > 0 ? 'var(--bull)' : 'var(--bear)'} ${pct}%, var(--paper))`
 }
 
 // ── HeatmapCell sub-component ─────────────────────────────────────────────────
@@ -100,6 +128,9 @@ const HeatmapCell = ({ value, type, delta, showDelta, isNull, onClick, title, de
 
 const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   const [filterEmpty, setFilterEmpty] = useState(true)
+  // Latest 10Y closes per country (for the yield-differential matrix)
+  const [bondCloses, setBondCloses] = useState(null)
+  const [bondError, setBondError] = useState(null)
   const [showDelta, setShowDelta] = useState(true)
   const [deltaDays, setDeltaDays] = useState(7)
   const [historicalByDays, setHistoricalByDays] = useState({})   // { 1: pairData, 7: pairData }
@@ -314,6 +345,25 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     }
   }, [watchlist, filterEmpty, historicalPairData])
 
+  const bondCountries = useMemo(() => {
+    const set = new Set()
+    for (const c of [...(matrixData?.rowCurrencies || []), ...(matrixData?.colCurrencies || [])]) {
+      if (BOND_COUNTRY[c]) set.add(BOND_COUNTRY[c])
+    }
+    return [...set].sort()
+  }, [matrixData])
+  const bondKey = bondCountries.join(',')
+
+  useEffect(() => {
+    if (!bondKey) return
+    let cancelled = false
+    setBondError(null)
+    bondAPI.getBondLatest(bondKey.split(','), '10y', 15)
+      .then(res => { if (!cancelled) setBondCloses(res.data || {}) })
+      .catch(err => { if (!cancelled) setBondError(err.response?.data?.detail || err.message) })
+    return () => { cancelled = true }
+  }, [bondKey])
+
   if (!matrixData) {
     return (
       <div className="currency-matrix-container">
@@ -419,6 +469,77 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     </div>
   )
 
+  // ── 10Y yield differential: base 10Y - quote 10Y (the long carry of the pair) ──
+  const latest10Y = (ccy) => {
+    const pts = bondCloses?.[BOND_COUNTRY[ccy]]
+    return pts?.length ? pts[pts.length - 1] : null
+  }
+  const yieldCell = (base, quote) => {
+    if (base === quote) return { isNull: true }
+    const b = latest10Y(base), q = latest10Y(quote)
+    if (!b || !q) return { missing: true, title: `${base}/${quote}: no 10Y yield for ${!b ? base : quote}` }
+    const value = b.close - q.close
+    const bPrev = closeDaysBack(bondCloses[BOND_COUNTRY[base]], deltaDays)
+    const qPrev = closeDaysBack(bondCloses[BOND_COUNTRY[quote]], deltaDays)
+    const delta = bPrev && qPrev ? value - (bPrev.close - qPrev.close) : null
+    const title = [
+      `${base}/${quote} 10Y differential: ${fmtPct(value)}`,
+      `${base} (${BOND_COUNTRY[base]}) 10Y: ${b.close.toFixed(3)}%  · ${shortDay(b.date)}`,
+      `${quote} (${BOND_COUNTRY[quote]}) 10Y: ${q.close.toFixed(3)}%  · ${shortDay(q.date)}`,
+      delta !== null ? `Change vs ${deltaDays === 1 ? '1 day' : '7 days'} ago: ${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(0)} bp` : null,
+    ].filter(Boolean).join('\n')
+    return { value, delta, title }
+  }
+
+  const renderYieldMatrix = () => (
+    <div className="matrix-panel">
+      <h3 className="matrix-title"><Landmark size={16} /> 10Y Yield Differential (Base − Quote)</h3>
+      <p className="matrix-note">
+        Base currency's 10-year government bond yield minus the quote currency's: positive (green) = you earn carry holding the pair long.
+        {showDelta && ` Small number = change in basis points vs ${deltaDays === 1 ? '1 day' : '7 days'} ago.`}
+        {bondError && <span className="matrix-note-error"> Couldn't load yields: {bondError}</span>}
+      </p>
+      <div className="matrix-table-wrapper">
+        <table className="currency-matrix-table">
+          <thead>
+            <tr>
+              <th className="matrix-corner">Quote →<br />Base ↓</th>
+              {colCurrencies.map(c => <th key={c} className={`matrix-header-cell ink-${c.toLowerCase()}`}>{c}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rowCurrencies.map(base => (
+              <tr key={base}>
+                <th className={`matrix-row-header ink-${base.toLowerCase()}`}>{base}</th>
+                {colCurrencies.map(quote => {
+                  const cell = yieldCell(base, quote)
+                  if (cell.isNull) return <td key={quote} className="matrix-cell diagonal" style={{ backgroundColor: 'var(--paper-3)' }}>—</td>
+                  if (cell.missing || !bondCloses) {
+                    return <td key={quote} className="matrix-cell" title={cell.title} style={{ color: 'var(--text-3)' }}>{bondCloses ? 'n/a' : '…'}</td>
+                  }
+                  const bp = cell.delta === null ? null : Math.round(cell.delta * 100)
+                  return (
+                    <td key={quote} className="matrix-cell yield-cell" title={cell.title}
+                      style={{ backgroundColor: yieldDiffColor(cell.value), fontWeight: 'bold', cursor: 'pointer', position: 'relative' }}
+                      onClick={() => onPairClick && onPairClick(`C:${base}${quote}`, 'net')}>
+                      {fmtPct(cell.value)}
+                      {showDelta && bp !== null && (
+                        <span className="cell-delta"
+                          style={{ color: bp > 0 ? 'var(--bull-strong)' : bp < 0 ? 'var(--bear-strong)' : 'var(--text-3)' }}>
+                          {bp > 0 ? `+${bp}` : bp === 0 ? '±0' : bp}
+                        </span>
+                      )}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+
   return (
     <div className="currency-matrix-container">
       <div className="matrix-header">
@@ -470,6 +591,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
         {renderMatrix(bearishMatrix, 'bearish', 'Bearish Signals', <span className="dot dot-bear" />, bearishDelta)}
         {renderMatrix(neutralMatrix, 'neutral', 'Neutral Signals', <span className="dot dot-neutral" />, neutralDelta)}
         {renderMatrix(netMatrix, 'net', 'Net Signal (Bullish − Bearish)', <Scale size={16} />, netDelta)}
+        {renderYieldMatrix()}
       </div>
     </div>
   )

@@ -51,13 +51,13 @@ const DeltaStatsBar = ({ label, stats, deltaColor }) => {
   )
 }
 
-// Price / EMA 9 / ATR colours - TradingView's defaults: blue price line, orange moving average,
-// red ATR (ATR 14 in purple to tell the two apart)
+// Price / EMA 9 colours follow TradingView (blue price, orange moving average). The ATR lines use
+// green and charcoal so they stand apart from both (and from each other), dashed on their own axis
 const PRICE_COLOR = '#2962FF'
 const EMA9_COLOR = '#FF6D00'
 const ATR_SERIES = [
-  { key: 'atr9', name: 'ATR 9', color: '#E53935' },
-  { key: 'atr14', name: 'ATR 14', color: '#8E24AA' },
+  { key: 'atr9', name: 'ATR 9', color: '#00A86B' },
+  { key: 'atr14', name: 'ATR 14', color: '#37474F' },
 ]
 
 // -- Shared time axis --------------------------------------------------------------------------

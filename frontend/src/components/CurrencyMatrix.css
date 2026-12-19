@@ -344,3 +344,24 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* 10Y yield differential matrix */
+.matrix-note {
+  margin: -4px 0 10px 2px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-3);
+}
+.matrix-note-error { color: var(--bear-strong); }
+.matrix-cell.yield-cell {
+  min-width: 58px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cell-delta {
+  position: absolute;
+  bottom: 1px;
+  right: 2px;
+  font-size: 9px;
+  font-weight: normal;
+  line-height: 1;
+}
