@@ -16,6 +16,11 @@ export const RATE_COUNTRY = {
   HUF: 'Hungary', ILS: 'Israel', MXN: 'Mexico', RUB: 'Russia', SGD: 'Singapore',
 }
 
+// Rates move only on decision days, so the matrix compares with ~one central bank cycle ago
+// (independent of the 1 / 7 day switch used by the signal matrices)
+export const RATE_DELTA_DAYS = 90
+export const RATE_FETCH_DAYS = RATE_DELTA_DAYS + 10   // the server adds the rate in force before this window
+
 export const dayKey = (daysAgo, now = Date.now()) => new Date(now - daysAgo * DAY_MS).toISOString().slice(0, 10)
 
 // /api/bond/interest-rates rows -> { country: [{date, value}] } oldest first

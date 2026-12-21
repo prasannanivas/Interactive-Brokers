@@ -17,7 +17,7 @@ import {
 import {
   PAGE_RANGES, RANGE_DAYS, ALLOWED_INTERVALS, DEFAULT_INTERVAL, INTRADAY_CONTEXT_DAYS, MAX_FETCH_DAYS,
   chartWindow, buildTimeTicks, timeTickFormatter, xFraction, todayUtcMs, bondLineOrder,
-  RATE_COUNTRY, rateDifferential, ratesByCountry,
+  RATE_COUNTRY, rateDifferential, ratesByCountry, RATE_DELTA_DAYS, RATE_FETCH_DAYS,
 } from './analysisViews'
 
 // Windows the chart (ChartModal.jsx) and the history popup (Dashboard.jsx) fetch
@@ -840,6 +840,7 @@ export const analysisSelfTest = (watchlist = [], now = new Date()) => {
 
   // Interest Rate Differential = base policy rate - quote policy rate (and its change vs N days ago)
   const rows = [
+    ['United States', '2026-09-01', 4.0], ['Canada', '2026-09-01', 2.5], ['Japan', '2026-09-01', 1.25], ['Switzerland', '2026-09-01', 0.0],
     ['United States', '2026-11-30', 4.0], ['United States', '2026-12-09', 4.25],
     ['Canada', '2026-11-30', 2.5], ['Canada', '2026-12-09', 2.75],
     ['Japan', '2026-11-30', 1.25], ['Japan', '2026-12-18', 1.5],
@@ -855,8 +856,19 @@ export const analysisSelfTest = (watchlist = [], now = new Date()) => {
     const c = cell(b, q, before)
     return Math.abs(c.value - v) > 1e-9 || Math.abs(c.delta - d) > 1e-9
   })
-  add(G4, 'Cell = base rate - quote rate, delta vs 1 / 7 days ago', !bad.length, `${expect.length}/${expect.length} cells`,
+  add(G4, 'Cell = base rate - quote rate, delta vs an earlier date', !bad.length, `${expect.length}/${expect.length} cells`,
     `${expect.length - bad.length}/${expect.length} cells`, bad.map(e => `${e[0]}/${e[1]}`).join(', '))
+  // Delta is vs 90 days ago (one central bank cycle), and enough rate history is loaded for it
+  const deltaOk = RATE_DELTA_DAYS === 90 && RATE_FETCH_DAYS >= RATE_DELTA_DAYS
+  add(G4, 'Delta compares with 90 days ago and the rate history loaded covers it', deltaOk,
+    'vs 90 days, history >= 90 days', `vs ${RATE_DELTA_DAYS} days, history ${RATE_FETCH_DAYS} days`)
+  // e.g. USD/JPY: Sep 20 = 4.00 - 1.25 = 2.75, now 4.25 - 1.50 = 2.75 -> ±0; USD/CAD 1.50 -> 1.50
+  const q = (b, qq) => rateDifferential(rates, b, qq, '2026-12-19', '2026-09-20')
+  const cyc = q('USD', 'JPY').delta === 0 && q('JPY', 'CHF').delta === 0.25 && q('USD', 'CAD').delta === 0
+    && rateDifferential(rates, 'USD', 'JPY', '2026-12-19', '2026-08-01').delta === null   // no rate known then: blank, not 0
+  add(G4, '90-day delta uses the rate in force back then (rate before the window)', cyc, 'USD/JPY ±0, JPY/CHF +25bp, USD/CAD ±0',
+    `USD/JPY ${q('USD', 'JPY').delta}, JPY/CHF ${q('JPY', 'CHF').delta}, USD/CAD ${q('USD', 'CAD').delta}`)
+
   const anti = [['USD', 'JPY'], ['CAD', 'CHF'], ['JPY', 'USD']].every(([a, b]) =>
     Math.abs(cell(a, b, '2026-12-12').value + cell(b, a, '2026-12-12').value) < 1e-12)
   add(G4, 'Mirror cells are opposite (USD/JPY = -JPY/USD)', anti, 'opposite', anti ? 'opposite' : 'not opposite')

@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import { historyAPI, bondAPI } from '../api/api'
 import { fetchCloseSnapshots, matrixBaseSnapshot, mapLimit, tableCounts, MATRIX_HOURLY_DAYS } from '../utils/signalViews'
-import { RATE_COUNTRY, dayKey, ratesByCountry, rateDifferential } from '../utils/analysisViews'
+import { RATE_COUNTRY, RATE_DELTA_DAYS, RATE_FETCH_DAYS, dayKey, ratesByCountry, rateDifferential } from '../utils/analysisViews'
 import './CurrencyMatrix.css'
 import { Grid3x3, Landmark, LoaderCircle, Scale } from 'lucide-react'
 
@@ -343,7 +343,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
     if (!ratesKey) return
     let cancelled = false
     setRatesError(null)
-    bondAPI.getInterestRates(30, ratesKey.split(','))
+    bondAPI.getInterestRates(RATE_FETCH_DAYS, ratesKey.split(','))
       .then(res => { if (!cancelled) setRates(ratesByCountry(res.data)) })
       .catch(err => { if (!cancelled) setRatesError(err.response?.data?.detail || err.message) })
     return () => { cancelled = true }
@@ -456,7 +456,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
 
   // ── Interest rate differential: base policy rate - quote policy rate (the long carry of the pair) ──
   const today = dayKey(0)
-  const before = dayKey(deltaDays)
+  const before = dayKey(RATE_DELTA_DAYS)
   const rateCell = (base, quote) => {
     const cell = rateDifferential(rates, base, quote, today, before)
     if (cell.isNull) return cell
@@ -466,7 +466,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
       `${base}/${quote} interest rate differential: ${fmtPct(value)}`,
       `${base} (${RATE_COUNTRY[base]}): ${b.value.toFixed(2)}%  · set ${shortDay(b.date)}`,
       `${quote} (${RATE_COUNTRY[quote]}): ${q.value.toFixed(2)}%  · set ${shortDay(q.date)}`,
-      delta !== null ? `Change vs ${deltaDays === 1 ? '1 day' : '7 days'} ago: ${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(0)} bp` : null,
+      delta !== null ? `Change vs ${RATE_DELTA_DAYS} days ago (${shortDay(before)}): ${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(0)} bp` : null,
     ].filter(Boolean).join('\n')
     return { value, delta, title }
   }
@@ -476,7 +476,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
       <h3 className="matrix-title"><Landmark size={16} /> Interest Rate Differential (Base − Quote)</h3>
       <p className="matrix-note">
         Base currency's central bank rate minus the quote currency's (same rates as the Interest Rate chart): positive (green) = you earn carry holding the pair long.
-        {showDelta && ` Small number = change in basis points vs ${deltaDays === 1 ? '1 day' : '7 days'} ago.`}
+        {showDelta && ` Small number = change in basis points vs ${RATE_DELTA_DAYS} days ago (${shortDay(before)}).`}
         {ratesError && <span className="matrix-note-error"> Couldn't load interest rates: {ratesError}</span>}
       </p>
       <div className="matrix-table-wrapper">
