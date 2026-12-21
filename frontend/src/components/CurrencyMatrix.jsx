@@ -114,6 +114,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   const [filterEmpty, setFilterEmpty] = useState(true)
   // Policy-rate history per country (for the interest-rate differential matrix)
   const [rates, setRates] = useState(null)
+  const [showRateDelta, setShowRateDelta] = useState(true)   // own switch: this section isn't on the 1 / 7 day delta
   const [ratesError, setRatesError] = useState(null)
   const [showDelta, setShowDelta] = useState(true)
   const [deltaDays, setDeltaDays] = useState(7)
@@ -473,12 +474,8 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
 
   const renderRateMatrix = () => (
     <div className="matrix-panel">
-      <h3 className="matrix-title"><Landmark size={16} /> Interest Rate Differential (Base − Quote)</h3>
-      <p className="matrix-note">
-        Base currency's central bank rate minus the quote currency's (same rates as the Interest Rate chart): positive (green) = you earn carry holding the pair long.
-        {showDelta && ` Small number = change in basis points vs ${RATE_DELTA_DAYS} days ago (${shortDay(before)}).`}
-        {ratesError && <span className="matrix-note-error"> Couldn't load interest rates: {ratesError}</span>}
-      </p>
+      <h3 className="matrix-title"><Landmark size={16} /> Base Rate − Quote Rate</h3>
+      {ratesError && <p className="matrix-note"><span className="matrix-note-error">Couldn't load interest rates: {ratesError}</span></p>}
       <div className="matrix-table-wrapper">
         <table className="currency-matrix-table">
           <thead>
@@ -503,7 +500,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
                       style={{ backgroundColor: rateDiffColor(cell.value), fontWeight: 'bold', cursor: 'pointer', position: 'relative' }}
                       onClick={() => onPairClick && onPairClick(`C:${base}${quote}`, 'net')}>
                       {fmtPct(cell.value)}
-                      {showDelta && bp !== null && (
+                      {showRateDelta && bp !== null && (
                         <span className="cell-delta"
                           style={{ color: bp > 0 ? 'var(--bull-strong)' : bp < 0 ? 'var(--bear-strong)' : 'var(--text-3)' }}>
                           {bp > 0 ? `+${bp}` : bp === 0 ? '±0' : bp}
@@ -521,6 +518,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   )
 
   return (
+    <>
     <div className="currency-matrix-container">
       <div className="matrix-header">
         <h2><Grid3x3 size={18} /> Currency Signal Matrix</h2>
@@ -571,9 +569,31 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
         {renderMatrix(bearishMatrix, 'bearish', 'Bearish Signals', <span className="dot dot-bear" />, bearishDelta)}
         {renderMatrix(neutralMatrix, 'neutral', 'Neutral Signals', <span className="dot dot-neutral" />, neutralDelta)}
         {renderMatrix(netMatrix, 'net', 'Net Signal (Bullish − Bearish)', <Scale size={16} />, netDelta)}
+      </div>
+    </div>
+
+    {/* Separate section: central bank rates, compared with 90 days ago (not the 1 / 7 day signal delta) */}
+    <div className="currency-matrix-container rate-matrix-section">
+      <div className="matrix-header">
+        <h2><Landmark size={18} /> Interest Rate Differential</h2>
+        <p className="matrix-description">
+          Base currency's central bank rate minus the quote currency's (same rates as the Interest Rate chart).
+          Green = you earn carry holding the pair long, red = you pay it.
+          {showRateDelta && ` Small number = change in basis points vs ${RATE_DELTA_DAYS} days ago (${shortDay(before)}).`}
+        </p>
+        <div className="matrix-controls">
+          <label className="toggle-label">
+            <input type="checkbox" checked={showRateDelta} onChange={(e) => setShowRateDelta(e.target.checked)}
+              className="toggle-checkbox" disabled={!rates} />
+            <span className="toggle-text">Show Δ vs {RATE_DELTA_DAYS} days ago</span>
+          </label>
+        </div>
+      </div>
+      <div className="matrices-grid">
         {renderRateMatrix()}
       </div>
     </div>
+    </>
   )
 }
 
