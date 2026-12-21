@@ -1,0 +1,72 @@
+.bond-yield-table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.bond-yield-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm, 13px);
+  font-variant-numeric: tabular-nums;
+}
+
+.bond-yield-table th {
+  background: var(--paper-2, var(--paper));
+  color: var(--text-2, var(--text));
+  font-weight: 600;
+  text-align: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.bond-yield-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.bond-yield-table .byt-name {
+  text-align: left;
+  font-weight: 600;
+}
+
+.byt-code {
+  color: var(--text-3);
+  font-weight: 500;
+  font-size: 0.85em;
+  margin-left: 4px;
+}
+
+.bond-yield-table .byt-num,
+.bond-yield-table .byt-date {
+  text-align: center;
+}
+
+.bond-yield-table .up { color: var(--bull-strong); }
+.bond-yield-table .down { color: var(--bear-strong); }
+
+.byt-group td {
+  background: var(--paper-3, var(--paper));
+  color: var(--text-3);
+  font-size: 0.8em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+}
+
+.byt-spread td {
+  font-weight: 700;
+}
+
+.byt-missing {
+  color: var(--text-3);
+  text-align: center;
+  font-style: italic;
+}
+
+.bond-yield-table-note {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  color: var(--text-3);
+}

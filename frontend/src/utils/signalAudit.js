@@ -19,6 +19,7 @@ import {
   PAGE_RANGES, RANGE_DAYS, ALLOWED_INTERVALS, DEFAULT_INTERVAL, INTRADAY_CONTEXT_DAYS, MAX_FETCH_DAYS,
   chartWindow, buildTimeTicks, timeTickFormatter, xFraction, todayUtcMs, bondLineOrder,
   RATE_COUNTRY, rateDifferential, ratesByCountry, RATE_DELTA_DAYS, RATE_FETCH_DAYS,
+  bondPoints, spreadPoints, yieldChanges, YIELD_TABLE_DAYS,
 } from './analysisViews'
 import { IB_PAIRS, IB_EXCLUDED } from './ibPairs'
 
@@ -881,6 +882,29 @@ export const analysisSelfTest = (watchlist = [], now = new Date()) => {
   add(G4, 'Mirror cells are opposite (USD/JPY = -JPY/USD)', anti, 'opposite', anti ? 'opposite' : 'not opposite')
   const edge = cell('USD', 'USD', '2026-12-12').isNull && cell('USD', 'ZAR', '2026-12-12').missing
   add(G4, 'Same-currency cell is blank, unknown rate is n/a (never 0)', edge, 'blank / n/a', edge ? 'blank / n/a' : 'wrong')
+
+  // Bond yield table (under the Bond Yield Spread chart): yield, Chg, Weekly, Monthly, YTD, YoY
+  const G5 = 'Bond yield table'
+  const rowsOf = (pts) => pts.map(([d, c]) => ({ Date: `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`, Close: c }))
+  const usRows = rowsOf([['2025-12-18', 4.10], ['2025-12-31', 4.20], ['2026-11-18', 4.90], ['2026-12-11', 4.85], ['2026-12-17', 4.95], ['2026-12-18', 4.98]])
+  const caRows = rowsOf([['2025-12-18', 3.40], ['2025-12-31', 3.45], ['2026-11-18', 3.80], ['2026-12-11', 3.60], ['2026-12-16', 3.70]])
+  const us = bondPoints([...usRows].reverse())            // API sends newest first
+  const ca = bondPoints(caRows)
+  const parsedOk = us.length === 6 && us[0].date === '2025-12-18' && us[5].close === 4.98
+  add(G5, 'API rows (DD/MM/YYYY, newest first) are read oldest first', parsedOk, '6 rows, 2025-12-18 first', `${us.length} rows, ${us[0]?.date} first`)
+  const c = yieldChanges(us)
+  const near = (a, b) => a != null && Math.abs(a - b) < 1e-9
+  const chOk = c.yield === 4.98 && c.date === '2026-12-18' && near(c.chg, 0.03) && near(c.weekly, 0.13) && near(c.monthly, 0.08) && near(c.ytd, 0.78) && near(c.yoy, 0.88)
+  add(G5, 'Chg / Weekly / Monthly / YTD / YoY use the right baseline closes', chOk, 'chg +0.03, wk +0.13, mo +0.08, ytd +0.78, yoy +0.88',
+    `chg ${c.chg}, wk ${c.weekly}, mo ${c.monthly}, ytd ${c.ytd}, yoy ${c.yoy}`)
+  const sp = spreadPoints(us, ca)
+  const last = sp[sp.length - 1]
+  const spOk = last.date === '2026-12-18' && near(last.close, 4.98 - 3.70) && sp.find(x => x.date === '2026-12-17') && near(sp.find(x => x.date === '2026-12-17').close, 4.95 - 3.70)
+  add(G5, 'Differential = base - quote, each side carried forward on days the other has no close', !!spOk,
+    'Dec 18: 4.98 - 3.70 = 1.28', last ? `${last.date}: ${last.close}` : 'none')
+  const shortHist = yieldChanges([{ date: '2026-12-17', close: 1 }, { date: '2026-12-18', close: 1.1 }])
+  add(G5, 'Not enough history shows "–", never 0', shortHist.weekly === null && shortHist.yoy === null && near(shortHist.chg, 0.1), 'weekly / yoy blank', `weekly ${shortHist.weekly}, yoy ${shortHist.yoy}`)
+  add(G5, 'History loaded covers YoY and YTD', YIELD_TABLE_DAYS >= 366 + 10, '>= 376 days', `${YIELD_TABLE_DAYS} days`)
 
   // Watchlist currencies with no central bank mapped show n/a in the matrix
   const ccys = new Set()

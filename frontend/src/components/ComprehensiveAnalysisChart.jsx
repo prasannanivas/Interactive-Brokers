@@ -13,6 +13,7 @@ import FullscreenChartModal from './FullscreenChartModal'
 import SignalCalendar from './SignalCalendar'
 import PairEconomicCalendar from './PairEconomicCalendar'
 import { BondRangeToolbar, BondSpreadCustomChart } from './BondSpreadAdvanced'
+import BondYieldTable from './BondYieldTable'
 import { PAGE_RANGES, chartWindow, buildTimeTicks, timeTickFormatter, bondLineOrder } from '../utils/analysisViews'
 import { bondAPI, historyAPI } from '../api/api'
 import { calculateATR } from '../utils/indicatorUtils'
@@ -889,6 +890,10 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
         )}
         </>
         )}
+        {/* Bond yield table (like TradingEconomics): yields, differential and their changes */}
+        <BondYieldTable baseCountry={mapping.base.name} quoteCountry={mapping.quote.name}
+          baseCode={mapping.baseCurrency} quoteCode={mapping.quoteCurrency}
+          colors={{ spread10Y: SPREAD_10Y_COLOR, spread2Y: SPREAD_2Y_COLOR }} />
       </div>
 
       {/* 3. EMA9 & Price Chart */}
@@ -995,6 +1000,9 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
             )}
             </>
             )}
+            <BondYieldTable baseCountry={mapping.base.name} quoteCountry={mapping.quote.name}
+              baseCode={mapping.baseCurrency} quoteCode={mapping.quoteCurrency}
+              colors={{ spread10Y: SPREAD_10Y_COLOR, spread2Y: SPREAD_2Y_COLOR }} />
           </div>
 
           {/* 3. Price & EMA 9 */}

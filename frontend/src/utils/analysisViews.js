@@ -135,3 +135,60 @@ export const xFraction = (ms, start, end) => (ms - start) / (end - start)
 
 export const bondLineOrder = (current10Y, current2Y) =>
   ((current2Y ?? -Infinity) > (current10Y ?? -Infinity) ? ['spread2Y', 'spread10Y'] : ['spread10Y', 'spread2Y'])
+
+// ── Bond yield table under the Bond Yield Spread chart (like TradingEconomics' bond table) ──
+
+// /api/bond/yields rows ({Date: 'DD/MM/YYYY', Close}) -> [{date: 'YYYY-MM-DD', close}] oldest first
+export const bondPoints = (rows) => {
+  const byDay = new Map()
+  for (const r of rows || []) {
+    const m = String(r.Date || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+    const close = Number(r.Close)
+    if (m && Number.isFinite(close)) byDay.set(`${m[3]}-${m[2]}-${m[1]}`, close)
+  }
+  return [...byDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, close]) => ({ date, close }))
+}
+
+// Base - quote on every day either has a close (each carried forward), from the first day both exist
+export const spreadPoints = (base, quote) => {
+  const days = [...new Set([...base, ...quote].map(p => p.date))].sort()
+  const b = new Map(base.map(p => [p.date, p.close])), q = new Map(quote.map(p => [p.date, p.close]))
+  let lb = null, lq = null
+  const out = []
+  for (const d of days) {
+    if (b.has(d)) lb = b.get(d)
+    if (q.has(d)) lq = q.get(d)
+    if (lb != null && lq != null) out.push({ date: d, close: +(lb - lq).toFixed(6) })
+  }
+  return out
+}
+
+const closeOnOrBefore = (points, day) => {
+  for (let i = points.length - 1; i >= 0; i--) if (points[i].date <= day) return points[i]
+  return null
+}
+const shiftDay = (day, { days = 0, months = 0, years = 0 }) => {
+  const d = new Date(day + 'T00:00:00Z')
+  d.setUTCFullYear(d.getUTCFullYear() + years, d.getUTCMonth() + months, d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+// Latest close and its change (in percentage points) vs the previous close, 1 week, 1 month,
+// the last close of last year (YTD) and 1 year before - all measured from the latest close's date
+export const yieldChanges = (points) => {
+  if (!points?.length) return null
+  const last = points[points.length - 1]
+  const prev = points.length > 1 ? points[points.length - 2] : null
+  const vs = (base) => (base ? +(last.close - base.close).toFixed(6) : null)
+  return {
+    yield: last.close,
+    date: last.date,
+    chg: vs(prev),
+    weekly: vs(closeOnOrBefore(points, shiftDay(last.date, { days: -7 }))),
+    monthly: vs(closeOnOrBefore(points, shiftDay(last.date, { months: -1 }))),
+    ytd: vs(closeOnOrBefore(points, `${Number(last.date.slice(0, 4)) - 1}-12-31`)),
+    yoy: vs(closeOnOrBefore(points, shiftDay(last.date, { years: -1 }))),
+  }
+}
+
+export const YIELD_TABLE_DAYS = 400   // enough history for YoY and YTD
