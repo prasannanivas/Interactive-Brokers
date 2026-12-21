@@ -14,6 +14,7 @@ export const RATE_COUNTRY = {
   AUD: 'Australia', NZD: 'New Zealand', CHF: 'Switzerland', NOK: 'Norway', SEK: 'Sweden',
   DKK: 'Denmark', CNH: 'China', CNY: 'China', CZK: 'Czech Republic', HKD: 'Hong Kong',
   HUF: 'Hungary', ILS: 'Israel', MXN: 'Mexico', RUB: 'Russia', SGD: 'Singapore',
+  PLN: 'Poland', TRY: 'Turkey', ZAR: 'South Africa', KRW: 'South Korea', RON: 'Romania',
 }
 
 // Rates move only on decision days, so the matrix compares with ~one central bank cycle ago

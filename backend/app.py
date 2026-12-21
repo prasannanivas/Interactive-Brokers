@@ -2514,14 +2514,25 @@ async def broadcast_update(data: dict):
             active_websockets.remove(websocket)
 
 
+WATCHLIST_SYNC_SECONDS = 300
+
+
 async def monitoring_loop():
     """Background task to continuously monitor symbols in batches with state tracking"""
     global indicator_states, position_states
     batch_size = 15
     current_batch_start = 0
-    
+    last_watchlist_sync = 0.0
+
     while True:
         try:
+            # Pairs are added / removed through the data service (port 8001): pick them up here
+            if monitor.is_connected() and time.time() - last_watchlist_sync > WATCHLIST_SYNC_SECONDS:
+                last_watchlist_sync = time.time()
+                try:
+                    await monitor.sync_watchlist_from_db()
+                except Exception as e:
+                    print(f"✗ Watchlist sync failed: {e}")
             if monitor.is_connected() and len(monitor.watchlist) > 0:
                 total_symbols = len(monitor.watchlist)
                 

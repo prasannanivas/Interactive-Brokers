@@ -116,7 +116,12 @@ const ComprehensiveAnalysisChart = ({ selectedCurrencyPair, onPairChange, watchl
     'MXN': { code: 'MXN', name: 'Mexico', file: 'mexico', bond: 'mexico' },
     'NZD': { code: 'NZD', name: 'New Zealand', file: 'new_zealand', bond: 'new_zealand' },
     'RUB': { code: 'RUB', name: 'Russia', file: 'russia', bond: 'russia' },
-    'SGD': { code: 'SGD', name: 'Singapore', file: 'singapore', bond: 'singapore' }
+    'SGD': { code: 'SGD', name: 'Singapore', file: 'singapore', bond: 'singapore' },
+    'PLN': { code: 'PLN', name: 'Poland', file: 'poland', bond: 'poland' },
+    'TRY': { code: 'TRY', name: 'Turkey', file: 'turkey', bond: 'turkey' },
+    'ZAR': { code: 'ZAR', name: 'South Africa', file: 'south_africa', bond: 'south_africa' },
+    'KRW': { code: 'KRW', name: 'South Korea', file: 'south_korea', bond: 'south_korea' },
+    'RON': { code: 'RON', name: 'Romania', file: 'romania', bond: 'romania' }
   }
 
   // Parse currency pair to get base and quote currencies

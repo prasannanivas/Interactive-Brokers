@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import { historyAPI, bondAPI } from '../api/api'
-import { fetchCloseSnapshots, matrixBaseSnapshot, mapLimit, tableCounts, MATRIX_HOURLY_DAYS } from '../utils/signalViews'
+import { fetchCloseSnapshots, matrixBaseSnapshot, mapLimit, tableCounts, MATRIX_HOURLY_DAYS, MATRIX_DELTA_DAYS, MATRIX_DEFAULT_DELTA_DAYS } from '../utils/signalViews'
 import { RATE_COUNTRY, RATE_DELTA_DAYS, RATE_FETCH_DAYS, dayKey, ratesByCountry, rateDifferential } from '../utils/analysisViews'
 import './CurrencyMatrix.css'
 import { Grid3x3, Landmark, LoaderCircle, Scale } from 'lucide-react'
@@ -114,15 +114,15 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
   const [filterEmpty, setFilterEmpty] = useState(true)
   // Policy-rate history per country (for the interest-rate differential matrix)
   const [rates, setRates] = useState(null)
-  const [showRateDelta, setShowRateDelta] = useState(true)   // own switch: this section isn't on the 1 / 7 day delta
+  const [showRateDelta, setShowRateDelta] = useState(true)   // own switch: this section isn't on the 1 / 7 / 30 day delta
   const [ratesError, setRatesError] = useState(null)
   const [showDelta, setShowDelta] = useState(true)
-  const [deltaDays, setDeltaDays] = useState(7)
-  const [historicalByDays, setHistoricalByDays] = useState({})   // { 1: pairData, 7: pairData }
+  const [deltaDays, setDeltaDays] = useState(MATRIX_DEFAULT_DELTA_DAYS)
+  const [historicalByDays, setHistoricalByDays] = useState({})   // { 1: pairData, 7: pairData, 30: pairData }
   const [deltaLoading, setDeltaLoading] = useState(false)
   const historicalPairData = historicalByDays[deltaDays] || null
 
-  // "Δ vs 1 / 7 days ago": all 10 rules at the last close on or before 1 or 7 days before the
+  // "Δ vs 1 / 7 / 30 days ago": all 10 rules at the last close on or before N days before the
   // live day (on a Monday, "1 day ago" is Friday's close). Both come from the same close
   // snapshots, shared with the signal calendar / chart volume bars / history popup.
   // Re-run only when the set of pairs changes - the watchlist object is replaced on every
@@ -139,11 +139,11 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
       // snapshots as the signal calendar / chart volume bars, so Δ compares like with like.
       const results = await mapLimit(watchlist, 6, item =>
         fetchCloseSnapshots(item.symbol, { hourlyDays: MATRIX_HOURLY_DAYS })
-          .then(r => ({ symbol: item.symbol, snaps: { 1: matrixBaseSnapshot(r.snapshots, 1), 7: matrixBaseSnapshot(r.snapshots, 7) } }))
+          .then(r => ({ symbol: item.symbol, snaps: Object.fromEntries(MATRIX_DELTA_DAYS.map(n => [n, matrixBaseSnapshot(r.snapshots, n)])) }))
           .catch(() => ({ symbol: item.symbol, snaps: {} }))
       )
 
-      const byDays = { 1: {}, 7: {} }
+      const byDays = Object.fromEntries(MATRIX_DELTA_DAYS.map(n => [n, {}]))
       results.forEach(({ symbol, snaps }) => Object.entries(snaps).forEach(([days, snap]) => {
         if (!snap) return
         const parsed = parsePairSymbol(symbol)
@@ -280,7 +280,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
       })
     )
 
-    // Delta matrices vs the 1- or 7-day-ago snapshot
+    // Delta matrices vs the 1-, 7- or 30-day-ago snapshot
     let bullishDelta = null, bearishDelta = null, neutralDelta = null, netDelta = null
 
     if (historicalPairData) {
@@ -549,13 +549,13 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
             </span>
           </label>
           <div className="delta-days" role="radiogroup" aria-label="Compare with">
-            {[[1, '1 day ago'], [7, '7 days ago']].map(([d, label]) => (
+            {MATRIX_DELTA_DAYS.map(d => [d, d === 1 ? '1 day ago' : `${d} days ago`]).map(([d, label]) => (
               <button key={d} type="button" role="radio" aria-checked={deltaDays === d}
                 className={`delta-days-btn ${deltaDays === d ? 'on' : ''}`}
                 disabled={deltaLoading || !historicalByDays[d]}
                 title={historicalPairData && deltaDays === d
                   ? `Compared with the close of ${Object.values(historicalPairData)[0]?.date}`
-                  : d === 1 ? 'Previous daily close (Friday on a Monday)' : 'Daily close a week before'}
+                  : d === 1 ? 'Previous daily close (Friday on a Monday)' : d === 7 ? 'Daily close a week before' : `Daily close ${d} days before`}
                 onClick={() => { setDeltaDays(d); setShowDelta(true) }}>
                 {label}
               </button>
@@ -572,7 +572,7 @@ const CurrencyMatrix = ({ watchlist, onPairClick }) => {
       </div>
     </div>
 
-    {/* Separate section: central bank rates, compared with 90 days ago (not the 1 / 7 day signal delta) */}
+    {/* Separate section: central bank rates, compared with 90 days ago (not the 1 / 7 / 30 day signal delta) */}
     <div className="currency-matrix-container rate-matrix-section">
       <div className="matrix-header">
         <h2><Landmark size={18} /> Interest Rate Differential</h2>

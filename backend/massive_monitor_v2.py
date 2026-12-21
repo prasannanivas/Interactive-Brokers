@@ -130,30 +130,60 @@ class MassiveMonitorV2:
             async for doc in cursor:
                 symbol = doc.get('symbol')
                 if symbol:
-                    # Convert the entire document recursively to handle all datetime objects
-                    clean_doc = convert_datetime_to_string(dict(doc))
-                    
-                    self.watchlist[symbol] = {
-                        'symbol': symbol,
-                        'exchange': clean_doc.get('exchange', 'US'),
-                        'currency': clean_doc.get('currency', 'USD'),
-                        'sec_type': clean_doc.get('sec_type', 'FX'),
-                        'market_type': clean_doc.get('market_type', 'forex'),
-                        'last_price': clean_doc.get('last_price'),
-                        'last_updated': clean_doc.get('last_updated'),
-                        'daily_indicators': clean_doc.get('daily_indicators'),
-                        'hourly_indicators': clean_doc.get('hourly_indicators'),
-                        'weekly_indicators': clean_doc.get('weekly_indicators'),
-                        'buy_signals': clean_doc.get('buy_signals', []),
-                        'sell_signals': clean_doc.get('sell_signals', [])
-                    }
+                    self.watchlist[symbol] = self._entry_from_doc(doc)
             
             print(f"✓ Loaded {len(self.watchlist)} symbols from MongoDB")
         except Exception as e:
             print(f"✗ Failed to load watchlist: {e}")
 
-    async def _save_watchlist_symbol(self, symbol: str, data: dict):
-        """Save or update symbol in MongoDB"""
+    @staticmethod
+    def _entry_from_doc(doc: dict) -> dict:
+        """In-memory watchlist entry from a stored MongoDB document"""
+        # Convert the entire document recursively to handle all datetime objects
+        clean_doc = convert_datetime_to_string(dict(doc))
+        return {
+            'symbol': clean_doc.get('symbol'),
+            'exchange': clean_doc.get('exchange', 'US'),
+            'currency': clean_doc.get('currency', 'USD'),
+            'sec_type': clean_doc.get('sec_type', 'FX'),
+            'market_type': clean_doc.get('market_type', 'forex'),
+            'last_price': clean_doc.get('last_price'),
+            'last_updated': clean_doc.get('last_updated'),
+            'daily_indicators': clean_doc.get('daily_indicators'),
+            'hourly_indicators': clean_doc.get('hourly_indicators'),
+            'weekly_indicators': clean_doc.get('weekly_indicators'),
+            'buy_signals': clean_doc.get('buy_signals', []),
+            'sell_signals': clean_doc.get('sell_signals', [])
+        }
+
+    async def sync_watchlist_from_db(self) -> dict:
+        """Pick up pairs added / removed in MongoDB by the other service (watchlist edits go through
+        port 8001) without a restart. Returns {'added': [...], 'removed': [...]}."""
+        if not self._use_db:
+            return {'added': [], 'removed': []}
+        db_symbols = set()
+        async for doc in get_watchlist_collection().find({}, {'symbol': 1}):
+            if doc.get('symbol'):
+                db_symbols.add(doc['symbol'])
+        if not db_symbols:          # never wipe the in-memory list on an empty / failed read
+            return {'added': [], 'removed': []}
+        removed = [s for s in list(self.watchlist) if s not in db_symbols]
+        for s in removed:
+            del self.watchlist[s]
+        missing = db_symbols - set(self.watchlist)
+        added = []
+        if missing:                                # only new symbols; live entries are left untouched
+            async for doc in get_watchlist_collection().find({'symbol': {'$in': sorted(missing)}}):
+                self.watchlist[doc['symbol']] = self._entry_from_doc(doc)
+                added.append(doc['symbol'])
+        added.sort()
+        if added or removed:
+            print(f"✓ Watchlist sync: +{len(added)} {added} / -{len(removed)} {removed}")
+        return {'added': added, 'removed': removed}
+
+    async def _save_watchlist_symbol(self, symbol: str, data: dict, upsert: bool = False):
+        """Update the symbol in MongoDB (upsert=True only when adding it). Routine updates never
+        re-create a symbol another service has removed - it is dropped at the next DB sync."""
         try:
             if not self._use_db:
                 return
@@ -189,7 +219,7 @@ class MassiveMonitorV2:
             await watchlist_collection.update_one(
                 {'symbol': symbol},
                 {'$set': doc},
-                upsert=True
+                upsert=upsert
             )
         except Exception as e:
             print(f"✗ Failed to save {symbol}: {e}")
@@ -555,7 +585,7 @@ class MassiveMonitorV2:
                 'sell_signals': []
             }
 
-            await self._save_watchlist_symbol(symbol, self.watchlist[symbol])
+            await self._save_watchlist_symbol(symbol, self.watchlist[symbol], upsert=True)
             print(f"✓ Added {symbol} to watchlist, calculating indicators...")
 
             # Immediately update with indicators

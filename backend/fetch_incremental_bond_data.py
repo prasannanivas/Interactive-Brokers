@@ -59,6 +59,13 @@ BOND_SYMBOLS = {
     'Singapore':      {'10y': 'MASB10Y:GOV',   '2y': 'SGPGB2:GOV'},
     'Sweden':         {'10y': 'GSGB10YR:GOV',  '2y': 'GSGB2YR:GOV'},
     'Switzerland':    {'10y': 'GSWISS10:IND',  '2y': 'GSWISS2:GOV'},
+    # Added with the IB pair list (Dec 2026). 10Y only, so the daily refresh stays one request
+    # (37 tickers, BOND_BATCH 40). Turkey (TURGOVBON2Y) and South Korea (GVSK2Y) do have 2Y bonds.
+    'Poland':         {'10y': 'POGB10YR:GOV',  '2y': None},
+    'Turkey':         {'10y': 'TURGOVBON10Y:GOV', '2y': None},
+    'South Africa':   {'10y': 'GSAB10YR:GOV',  '2y': None},
+    'South Korea':    {'10y': 'GVSK10YR:GOV',  '2y': None},
+    'Romania':        {'10y': 'ROUGOVBON10Y:GOV', '2y': None},
 }
 
 

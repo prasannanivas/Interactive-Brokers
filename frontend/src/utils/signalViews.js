@@ -47,6 +47,10 @@ const SNAP_TTL_MS = 5 * 60 * 1000
  */
 export const MATRIX_HOURLY_DAYS = HOURLY_WINDOW_DAYS + 14
 
+// Signal matrix "Show Δ vs N days ago" options (default 7). The snapshots above cover them all.
+export const MATRIX_DELTA_DAYS = [1, 7, 30]
+export const MATRIX_DEFAULT_DELTA_DAYS = 7
+
 export const fetchCloseSnapshots = (symbol, { getCandles = null, hourlyDays = SNAPSHOT_FETCH.hourly } = {}) => {
   const ticker = symbol.startsWith('C:') ? symbol : `C:${symbol}`
   const fetcher = getCandles || defaultGetCandles

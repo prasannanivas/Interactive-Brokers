@@ -60,6 +60,8 @@
   --cur-pln: #7a3a3a;
   --cur-try: #9a4a2a;
   --cur-inr: #5b4a8a;
+  --cur-krw: #2f5f8a;
+  --cur-ron: #8a6a2a;
   --cur-other: #5d6b66;
 
   /* Type & shape */
@@ -304,6 +306,8 @@ a {
 .cur-pln { background: var(--cur-pln) !important; }
 .cur-try { background: var(--cur-try) !important; }
 .cur-inr { background: var(--cur-inr) !important; }
+.cur-krw { background: var(--cur-krw) !important; }
+.cur-ron { background: var(--cur-ron) !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

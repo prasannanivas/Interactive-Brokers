@@ -203,6 +203,8 @@
 .ink-pln { --ink-cur: var(--cur-pln); }
 .ink-try { --ink-cur: var(--cur-try); }
 .ink-inr { --ink-cur: var(--cur-inr); }
+.ink-krw { --ink-cur: var(--cur-krw); }
+.ink-ron { --ink-cur: var(--cur-ron); }
 
 .matrix-cell {
   padding: 8px;

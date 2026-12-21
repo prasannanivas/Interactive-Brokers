@@ -4,7 +4,8 @@
 //   Calendar vs Table / Trading Rules recalculation, Matrix vs Table / Calendar,
 //   Volume bars vs Table / Calendar, Technical Analysis chart vs Calendar,
 //   History popup vs Calendar, Change log vs Table, MA Cross banner vs Table / Calendar,
-//   Analysis charts (one date bar, one shared x-axis), Bond legend order, Interest Rate matrix.
+//   Analysis charts (one date bar, one shared x-axis), Bond legend order, Interest Rate matrix,
+//   Watchlist vs IB supported pairs.
 // Pure logic (no React) so it also runs from the command line (scripts/signal-audit.mjs).
 
 import * as E from './signalEngine'
@@ -12,13 +13,14 @@ import { computeChartIndicators, calculateRSI, calculateEMA, calculateBollingerB
 import { historyFromSnapshots, dailyStates, weeklyStates, SLOT_TO_LOG } from './signalHistory'
 import {
   fetchCloseSnapshots, calendarMonthSignals, matrixBaseSnapshot, volumeBarsFromSnapshots, liveDayKey, timeframeBreakdown,
-  tableCounts, snapshotCounts, maCrossAlertCounts, MATRIX_HOURLY_DAYS,
+  tableCounts, snapshotCounts, maCrossAlertCounts, MATRIX_HOURLY_DAYS, MATRIX_DELTA_DAYS, MATRIX_DEFAULT_DELTA_DAYS,
 } from './signalViews'
 import {
   PAGE_RANGES, RANGE_DAYS, ALLOWED_INTERVALS, DEFAULT_INTERVAL, INTRADAY_CONTEXT_DAYS, MAX_FETCH_DAYS,
   chartWindow, buildTimeTicks, timeTickFormatter, xFraction, todayUtcMs, bondLineOrder,
   RATE_COUNTRY, rateDifferential, ratesByCountry, RATE_DELTA_DAYS, RATE_FETCH_DAYS,
 } from './analysisViews'
+import { IB_PAIRS, IB_EXCLUDED } from './ibPairs'
 
 // Windows the chart (ChartModal.jsx) and the history popup (Dashboard.jsx) fetch
 export const CHART_WINDOW_DAYS = { daily: E.DAILY_WINDOW_DAYS, hourly: E.HOURLY_WINDOW_DAYS, weekly: E.WEEKLY_WINDOW_DAYS }
@@ -309,8 +311,8 @@ const auditViews = ({ add, item, snaps, matrixSnaps, daily, weekly, hourly, hist
   const closedInRange = snapKeys.filter(d => d < live && d >= rangeStart)
   const sample = new Set(closedInRange.slice(-RECOMPUTE_RECENT_DAYS))
   for (let i = closedInRange.length - RECOMPUTE_RECENT_DAYS - 1; i >= 0; i -= RECOMPUTE_SAMPLE_EVERY) sample.add(closedInRange[i])
-  // The matrix Δ can compare with 1 or 7 days ago - check both baselines
-  const DELTA_DAYS = [1, 7]
+  // The matrix Δ can compare with 1, 7 or 30 days ago - check every baseline
+  const DELTA_DAYS = MATRIX_DELTA_DAYS
   const matrixBases = Object.fromEntries(DELTA_DAYS.map(n => [n, matrixSnaps ? matrixBaseSnapshot(matrixSnaps, n) : null]))
   for (const b of Object.values(matrixBases)) if (b && snaps.has(b.date)) sample.add(b.date)
   const recompute = {}
@@ -788,6 +790,11 @@ export const analysisSelfTest = (watchlist = [], now = new Date()) => {
   const G3 = 'Bond Yield legend'
   const G4 = 'Interest Rate matrix'
 
+  // Signal matrix Δ: 1 / 7 / 30 days ago, 7 by default (the Interest Rate matrix has its own 90 days)
+  const deltaOpts = MATRIX_DELTA_DAYS.join(' / ')
+  add('Signal matrix', 'Δ options are 1 / 7 / 30 days ago, default 7', deltaOpts === '1 / 7 / 30' && MATRIX_DEFAULT_DELTA_DAYS === 7,
+    '1 / 7 / 30, default 7', `${deltaOpts}, default ${MATRIX_DEFAULT_DELTA_DAYS}`)
+
   // One date bar: holds the old 6M/1Y/3Y/5Y buttons and the detailed periods
   const need = ['1D', '1W', '1M', '3M', '6M', '1Y', '3Y', '5Y', '10Y']
   const missing = need.filter(r => !PAGE_RANGES.includes(r))
@@ -887,6 +894,44 @@ export const analysisSelfTest = (watchlist = [], now = new Date()) => {
   return checks
 }
 
+// ---------------------------------------------------------------- IB supported pairs
+
+// The watchlist must be exactly IB's tradable pairs (in IB's direction), minus the documented exclusions
+export const ibWatchlistCheck = (watchlist = []) => {
+  const G = 'Watchlist vs IB pairs'
+  const checks = []
+  const add = (name, ok, expected, actual, note = '', soft = false) =>
+    checks.push({ group: G, name, expected, actual, status: ok ? STATUS.PASS : (soft ? STATUS.WARN : STATUS.FAIL), note })
+  const ib = new Set(IB_PAIRS)
+  const wl = watchlist.map(w => String(w.symbol || '').replace('C:', '').replace('/', ''))
+  const wlSet = new Set(wl)
+  const inverse = (p) => p.slice(3) + p.slice(0, 3)
+
+  const notTradable = wl.filter(p => !ib.has(p))
+  const flipped = notTradable.filter(p => ib.has(inverse(p)))
+  const unknown = notTradable.filter(p => !ib.has(inverse(p)))
+  add('Every watchlist pair is tradable on IB', !unknown.length, '0 not on IB', `${unknown.length} not on IB`, unknown.join(', '))
+  add('Every pair is quoted the way IB quotes it', !flipped.length, '0 reversed', `${flipped.length} reversed`,
+    flipped.map(p => `${p} -> ${inverse(p)}`).join(', '))
+
+  const expected = IB_PAIRS.filter(p => !IB_EXCLUDED[p])
+  const missing = expected.filter(p => !wlSet.has(p))
+  add('Every IB pair is on the watchlist (except documented exclusions)', !missing.length,
+    `${expected.length} pairs`, `${expected.length - missing.length} pairs`, missing.length ? `missing: ${missing.join(', ')}` : '')
+  const excludedPresent = Object.keys(IB_EXCLUDED).filter(p => wlSet.has(p))
+  add('Excluded IB pairs stay off the watchlist', !excludedPresent.length, '0', String(excludedPresent.length),
+    excludedPresent.length ? excludedPresent.map(p => `${p} (${IB_EXCLUDED[p]})`).join('; ') : Object.entries(IB_EXCLUDED).map(([p, why]) => `${p}: ${why}`).join('; '), true)
+  const dupes = wl.filter((p, i) => wl.indexOf(p) !== i)
+  add('No duplicate pairs', !dupes.length, '0', String(dupes.length), dupes.join(', '))
+
+  // A pair the signal service never processed has no indicators (e.g. added but not picked up)
+  const noIndicators = watchlist.filter(w => !w.daily_indicators || !w.weekly_indicators || !w.hourly_indicators || !(w.price > 0))
+    .map(w => String(w.symbol).replace('C:', ''))
+  add('Every pair has a price and daily / hourly / weekly indicators', !noIndicators.length, '0 missing',
+    `${noIndicators.length} missing`, noIndicators.join(', '))
+  return checks
+}
+
 // ---------------------------------------------------------------- runner
 
 // Endpoints the audit may call. None of them touches TradingEconomics (quota-limited):
@@ -951,6 +996,7 @@ export const runSignalAudit = async ({ api: rawApi, symbols = null, concurrency 
   }
 
   try {
+    if (watchlist.length) global.push(...ibWatchlistCheck(watchlist))
     global.push(...analysisSelfTest(watchlist, now))
   } catch (e) {
     global.push({ group: 'Analysis charts: x-axis', name: 'Analysis checks', expected: 'run', actual: 'crashed', status: STATUS.FAIL, note: String(e?.stack || e) })
